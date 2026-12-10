@@ -356,10 +356,14 @@ body:not(.ready) .hero .reveal{opacity:0}
 .f-row output{font-family:var(--f-mono);font-size:14px;font-weight:600;color:var(--fresh);font-variant-numeric:tabular-nums}
 .f-val{display:inline-flex;align-items:baseline;gap:6px;flex:none;font-family:var(--f-mono);font-size:14px;font-weight:600;color:var(--fresh);font-variant-numeric:tabular-nums}
 .f-val i{font-style:normal}
-.f-num{width:10ch;text-align:right;font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px dashed var(--fresh);border-radius:0;padding:2px 4px;margin:0;
-  transition:background .2s,border-color .2s}
-.f-num:hover{background:var(--line);border-radius:6px 6px 0 0}
-.f-num:focus{outline:none;background:var(--line);border-bottom-style:solid;border-radius:6px 6px 0 0}
+.f-num{width:7ch;box-sizing:content-box;text-align:right;font:inherit;color:inherit;background:transparent;border:0;border-radius:6px;padding:2px 4px;margin:0;cursor:text;
+  transition:background .2s,box-shadow .2s}
+.f-num:focus{outline:none;background:var(--surface-solid);box-shadow:0 0 0 1.5px var(--fresh)}
+.f-edit{display:grid;place-items:center;width:24px;height:24px;margin-left:2px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--ink-faint);cursor:pointer;
+  align-self:center;transition:color .2s,background .2s}
+.f-edit svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.f-edit:hover,.f-edit:focus-visible{color:var(--fresh);background:var(--line)}
+.f-val:focus-within .f-edit{visibility:hidden}
 @media (pointer:coarse){.f-num{font-size:16px}}   /* 16 px stops phones zooming in on tap */
 .calc-tip{margin:0 0 22px;font-size:13px;color:var(--ink-dim)}
 input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:6px;border-radius:3px;margin:0;

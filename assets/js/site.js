@@ -550,7 +550,8 @@
       if (v[k] < +f[k].min) f[k].min = v[k];
       f[k].value = v[k];
     }
-    function show(k) { if (document.activeElement !== box[k]) box[k].value = fmt(v[k], dec[k]); }
+    function size(k) { box[k].style.width = (Math.max(box[k].value.length, 3) + 1) + "ch"; }   // box hugs the number
+    function show(k) { if (document.activeElement !== box[k]) box[k].value = fmt(v[k], dec[k]); size(k); }
     function parse(t) { return parseFloat(String(t).replace(/[\s\u00a0]/g, "").replace(/−/g, "-").replace(",", ".")); }
     function update() {
       var V = v.flow, e = v.eff / 100, To = v.oat, Tr = v.room, h = v.hours;
@@ -586,14 +587,16 @@
     }
     Object.keys(f).forEach(function (k) {
       f[k].addEventListener("input", function () { v[k] = +f[k].value; update(); });
-      box[k].addEventListener("focus", function () { box[k].value = String(v[k]); box[k].select(); });
+      box[k].addEventListener("focus", function () { box[k].value = String(v[k]); size(k); box[k].select(); });
       box[k].addEventListener("input", function () {
+        size(k);
         var n = parse(box[k].value);
         if (!isFinite(n)) return;
         v[k] = clamp(n, lim[k][0], lim[k][1]); fit(k); update();
       });
       box[k].addEventListener("blur", function () { show(k); });
-      box[k].addEventListener("keydown", function (ev) { if (ev.key === "Enter") box[k].blur(); });
+      box[k].addEventListener("keydown", function (ev) { if (ev.key === "Enter" || ev.key === "Escape") box[k].blur(); });
+      var pen = $('.f-edit[data-for="' + box[k].id + '"]'); if (pen) pen.addEventListener("click", function () { box[k].focus(); });
     });
     $("#calcReset").addEventListener("click", function () {
       Object.keys(f).forEach(function (k) { f[k].min = rng[k][0]; f[k].max = rng[k][1]; v[k] = def[k]; f[k].value = def[k]; });

@@ -417,37 +417,37 @@
 
     <div class="calc reveal">
       <form class="calc-in" id="calcForm" onsubmit="return false">
-        <p class="calc-tip">Drag a slider, or tap a blue value and type any number, even one above the slider’s range.</p>
+        <p class="calc-tip">Drag a slider, or tap a value (or ✎) to type any number instead, even one above the slider’s range.</p>
         <div class="field">
-          <div class="f-row"><label for="cFlow">Airflow</label><span class="f-val"><input class="f-num" id="oFlow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Airflow, type a value"><i>m³/h</i></span></div>
+          <div class="f-row"><label for="cFlow">Airflow</label><span class="f-val"><input class="f-num" id="oFlow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Airflow, type a value"><i>m³/h</i><button type="button" class="f-edit" data-for="oFlow" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cFlow" min="300" max="25000" step="100" value="3500">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cEff">Recovery efficiency</label><span class="f-val"><input class="f-num" id="oEff" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Recovery efficiency, type a value"><i>%</i></span></div>
+          <div class="f-row"><label for="cEff">Recovery efficiency</label><span class="f-val"><input class="f-num" id="oEff" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Recovery efficiency, type a value"><i>%</i><button type="button" class="f-edit" data-for="oEff" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cEff" min="0" max="95" step="1" value="60">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cOat">Outdoor temperature</label><span class="f-val"><input class="f-num" id="oOat" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Outdoor temperature, type a value"><i>°C</i></span></div>
+          <div class="f-row"><label for="cOat">Outdoor temperature</label><span class="f-val"><input class="f-num" id="oOat" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Outdoor temperature, type a value"><i>°C</i><button type="button" class="f-edit" data-for="oOat" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cOat" min="-30" max="55" step="0.5" value="35">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cRoom">Room / exhaust temperature</label><span class="f-val"><input class="f-num" id="oRoom" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Room / exhaust temperature, type a value"><i>°C</i></span></div>
+          <div class="f-row"><label for="cRoom">Room / exhaust temperature</label><span class="f-val"><input class="f-num" id="oRoom" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Room / exhaust temperature, type a value"><i>°C</i><button type="button" class="f-edit" data-for="oRoom" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cRoom" min="5" max="40" step="0.5" value="22">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cHours">Hours per year at this condition</label><span class="f-val"><input class="f-num" id="oHours" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Hours per year, type a value"><i>h</i></span></div>
+          <div class="f-row"><label for="cHours">Hours per year at this condition</label><span class="f-val"><input class="f-num" id="oHours" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Hours per year, type a value"><i>h</i><button type="button" class="f-edit" data-for="oHours" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cHours" min="0" max="8760" step="10" value="2500">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cCop">COP of the plant it replaces</label><span class="f-val"><input class="f-num" id="oCop" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="COP, type a value"></span></div>
+          <div class="f-row"><label for="cCop">COP of the plant it replaces</label><span class="f-val"><input class="f-num" id="oCop" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="COP, type a value"><button type="button" class="f-edit" data-for="oCop" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cCop" min="1" max="6" step="0.1" value="2.8">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cPrice">Electricity price (EGP/kWh, edit to your tariff)</label><span class="f-val"><input class="f-num" id="oPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Electricity price, type a value"></span></div>
+          <div class="f-row"><label for="cPrice">Electricity price (EGP/kWh, edit to your tariff)</label><span class="f-val"><input class="f-num" id="oPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Electricity price, type a value"><button type="button" class="f-edit" data-for="oPrice" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cPrice" min="0.5" max="6" step="0.05" value="2">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cEf">Grid emission factor (kg CO₂/kWh)</label><span class="f-val"><input class="f-num" id="oEf" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Grid emission factor, type a value"></span></div>
+          <div class="f-row"><label for="cEf">Grid emission factor (kg CO₂/kWh)</label><span class="f-val"><input class="f-num" id="oEf" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Grid emission factor, type a value"><button type="button" class="f-edit" data-for="oEf" aria-label="Type a value instead of using the slider" title="Type a value"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg></button></span></div>
           <input type="range" id="cEf" min="0.1" max="1" step="0.01" value="0.5">
         </div>
         <div class="calc-btns">
