@@ -535,17 +535,26 @@
   /* ========================================================= calculator */
   (function calc() {
     var f = { flow: $("#cFlow"), eff: $("#cEff"), oat: $("#cOat"), room: $("#cRoom"), hours: $("#cHours"), cop: $("#cCop"), price: $("#cPrice"), ef: $("#cEf") };
-    var def = {}; Object.keys(f).forEach(function (k) { def[k] = f[k].value; });
     var shownQ = 0, anim = null, out = $(".calc-out");
     function fill(el) { el.style.setProperty("--p", ((el.value - el.min) / (el.max - el.min) * 100) + "%"); }
     function tcol(t) { var k = clamp((t + 10) / 50, 0, 1); return "color-mix(in srgb, var(--exhaust) " + Math.round(k * 100) + "%, var(--fresh))"; }
     function deg(t) { return fmt(t, 1) + " °C"; }
+    // number boxes beside the sliders: any value can be typed, even outside the slider range
+    var box = { flow: $("#oFlow"), eff: $("#oEff"), oat: $("#oOat"), room: $("#oRoom"), hours: $("#oHours"), cop: $("#oCop"), price: $("#oPrice"), ef: $("#oEf") };
+    var dec = { flow: 0, eff: 0, oat: 1, room: 1, hours: 0, cop: 1, price: 2, ef: 2 };
+    var lim = { flow: [1, 1e7], eff: [0, 100], oat: [-60, 70], room: [-30, 60], hours: [0, 8760], cop: [0.5, 30], price: [0, 1e6], ef: [0, 3] };
+    var v = {}, def = {}, rng = {};
+    Object.keys(f).forEach(function (k) { v[k] = def[k] = +f[k].value; rng[k] = [f[k].min, f[k].max]; });
+    function fit(k) {                                   // stretch the slider so it can show a typed value
+      if (v[k] > +f[k].max) f[k].max = v[k];
+      if (v[k] < +f[k].min) f[k].min = v[k];
+      f[k].value = v[k];
+    }
+    function show(k) { if (document.activeElement !== box[k]) box[k].value = fmt(v[k], dec[k]); }
+    function parse(t) { return parseFloat(String(t).replace(/[\s\u00a0]/g, "").replace(/−/g, "-").replace(",", ".")); }
     function update() {
-      var V = +f.flow.value, e = f.eff.value / 100, To = +f.oat.value, Tr = +f.room.value, h = +f.hours.value;
-      Object.keys(f).forEach(function (k) { fill(f[k]); });
-      $("#oFlow").textContent = fmt(V) + " m³/h"; $("#oEff").textContent = f.eff.value + " %";
-      $("#oOat").textContent = deg(To); $("#oRoom").textContent = deg(Tr); $("#oHours").textContent = fmt(h) + " h";
-      $("#oCop").textContent = fmt(+f.cop.value, 1); $("#oPrice").textContent = fmt(+f.price.value, 2); $("#oEf").textContent = fmt(+f.ef.value, 2);
+      var V = v.flow, e = v.eff / 100, To = v.oat, Tr = v.room, h = v.hours;
+      Object.keys(f).forEach(function (k) { fill(f[k]); show(k); });
       var cap = V * 1.2 * 1.006 / 3600, T1 = To + e * (Tr - To), Q = Math.abs(cap * (T1 - To));
       var heating = Tr >= To;
       out.classList.toggle("cool", !heating);
@@ -558,10 +567,10 @@
       $("#rLift").textContent = (lift >= 0 ? "+" : "−") + fmt(Math.abs(lift), 1) + " K";
       var E = Q * h / 1000;
       $("#rE").textContent = (E >= 100 ? fmt(E) : fmt(E, 1)) + " MWh";
-      var kwh = E * 1000 / Math.max(+f.cop.value, 0.1);                 // electricity the replaced plant would have used
+      var kwh = E * 1000 / Math.max(v.cop, 0.1);                 // electricity the replaced plant would have used
       $("#rKwh").textContent = (kwh >= 100000 ? fmt(kwh / 1000) : fmt(kwh / 1000, 1)) + " MWh/yr";
-      $("#rCo2").textContent = fmt(kwh * f.ef.value / 1000, 1) + " t/yr";
-      $("#rCost").textContent = fmt(Math.round(kwh * f.price.value)) + " EGP/yr";
+      $("#rCo2").textContent = fmt(kwh * v.ef / 1000, 1) + " t/yr";
+      $("#rCost").textContent = fmt(Math.round(kwh * v.price)) + " EGP/yr";
       // gauge: log scale up to 1 MW so small and large plants both read well
       var frac = Math.log10(1 + Q) / Math.log10(1001);
       $("#gFill").style.strokeDashoffset = (252 * (1 - clamp(frac, 0, 1))).toFixed(1);
@@ -572,11 +581,24 @@
         $("#rQ").textContent = fmt(shownQ, shownQ >= 100 ? 0 : 1);
         if (k < 1) anim = requestAnimationFrame(tick);
       })(t0);
-      var q = new URLSearchParams({ season: heating ? "winter" : "summer", flow: V, eff: f.eff.value, oat: To, room: Tr });
+      var q = new URLSearchParams({ season: heating ? "winter" : "summer", flow: V, eff: v.eff, oat: To, room: Tr });
       $("#calcOpen").href = "simulators/heat-recovery.html?" + q.toString();
     }
-    Object.keys(f).forEach(function (k) { f[k].addEventListener("input", update); });
-    $("#calcReset").addEventListener("click", function () { Object.keys(f).forEach(function (k) { f[k].value = def[k]; }); update(); });
+    Object.keys(f).forEach(function (k) {
+      f[k].addEventListener("input", function () { v[k] = +f[k].value; update(); });
+      box[k].addEventListener("focus", function () { box[k].value = String(v[k]); box[k].select(); });
+      box[k].addEventListener("input", function () {
+        var n = parse(box[k].value);
+        if (!isFinite(n)) return;
+        v[k] = clamp(n, lim[k][0], lim[k][1]); fit(k); update();
+      });
+      box[k].addEventListener("blur", function () { show(k); });
+      box[k].addEventListener("keydown", function (ev) { if (ev.key === "Enter") box[k].blur(); });
+    });
+    $("#calcReset").addEventListener("click", function () {
+      Object.keys(f).forEach(function (k) { f[k].min = rng[k][0]; f[k].max = rng[k][1]; v[k] = def[k]; f[k].value = def[k]; });
+      update();
+    });
     update();
   })();
 

@@ -185,7 +185,7 @@
       <h3>Why the Cu plates are polished to Ra ≤ 0.8 <span class="u">µm</span></h3>
       <p><b>To avoid contamination by trapped particles, product residue and micro-organisms (biofilm).</b> Ra ≤ 0.8 µm is the hygienic-design limit that EHEDG recommends, in line with 3-A and ASME BPE practice, for surfaces that meet the product. A rougher surface has deeper micro-valleys. Powder, aerosol and bacteria lodge in them, are shielded from cleaning agents and can grow into a biofilm that later sheds back into the air. A surface at or below 0.8 µm has no such hiding places: it cleans and disinfects reliably, and the cleaning can be validated. It is a cleanability limit, not a guarantee on its own, so the core is also filtered upstream (H14) and watched (PT-102).</p>
       <p><b>Why copper.</b> Bare copper alloys are registered with the US EPA as antimicrobial surfaces: cleaned regularly, they kill more than 99.9 % of the tested bacteria (including MRSA and E. coli O157:H7) within two hours. This only works on uncoated metal, so the plates are left bare. Copper also conducts heat about 25 times better than stainless steel, which keeps the core small.</p>
-      <p class="src">Sources: <a href="https://eprints.soton.ac.uk/199703/1/3.S14StainlessSteelFST10.pdf" target="_blank" rel="noopener">University of Southampton — stainless steel surfaces, EHEDG Ra &lt; 0.8 µm</a> · <a href="https://www.alfalaval.com/products/fluid-handling/asme-bpe/" target="_blank" rel="noopener">Alfa Laval — ASME BPE surface finishes</a></p>
+      <p class="src">Sources — Ra ≤ 0.8 µm: <a href="https://eprints.soton.ac.uk/199703/1/3.S14StainlessSteelFST10.pdf" target="_blank" rel="noopener">University of Southampton — stainless steel surfaces, EHEDG Ra &lt; 0.8 µm</a> · <a href="https://www.alfalaval.com/products/fluid-handling/asme-bpe/" target="_blank" rel="noopener">Alfa Laval — ASME BPE surface finishes</a><br>Sources — copper: <a href="https://www.epa.gov/sites/default/files/2016-02/documents/copper_and_copper-alloy_surface_protocol_revised_012916.pdf" target="_blank" rel="noopener">US EPA — test method for copper and copper-alloy surfaces as a sanitizer (99.9 % within 2 h)</a> · <a href="https://srd.nist.gov/jpcrdreprint/1.3253100.pdf" target="_blank" rel="noopener">NIST, J. Phys. Chem. Ref. Data — Ho, Powell &amp; Liley, Thermal Conductivity of the Elements (1972)</a></p>
     </div>
 
     <div class="gain reveal">
@@ -417,36 +417,37 @@
 
     <div class="calc reveal">
       <form class="calc-in" id="calcForm" onsubmit="return false">
+        <p class="calc-tip">Drag a slider, or tap a blue value and type any number, even one above the slider’s range.</p>
         <div class="field">
-          <div class="f-row"><label for="cFlow">Airflow</label><output id="oFlow">3 500 m³/h</output></div>
+          <div class="f-row"><label for="cFlow">Airflow</label><span class="f-val"><input class="f-num" id="oFlow" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Airflow, type a value"><i>m³/h</i></span></div>
           <input type="range" id="cFlow" min="300" max="25000" step="100" value="3500">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cEff">Recovery efficiency</label><output id="oEff">60 %</output></div>
+          <div class="f-row"><label for="cEff">Recovery efficiency</label><span class="f-val"><input class="f-num" id="oEff" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Recovery efficiency, type a value"><i>%</i></span></div>
           <input type="range" id="cEff" min="0" max="95" step="1" value="60">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cOat">Outdoor temperature</label><output id="oOat">35.0 °C</output></div>
+          <div class="f-row"><label for="cOat">Outdoor temperature</label><span class="f-val"><input class="f-num" id="oOat" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Outdoor temperature, type a value"><i>°C</i></span></div>
           <input type="range" id="cOat" min="-30" max="55" step="0.5" value="35">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cRoom">Room / exhaust temperature</label><output id="oRoom">22.0 °C</output></div>
+          <div class="f-row"><label for="cRoom">Room / exhaust temperature</label><span class="f-val"><input class="f-num" id="oRoom" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Room / exhaust temperature, type a value"><i>°C</i></span></div>
           <input type="range" id="cRoom" min="5" max="40" step="0.5" value="22">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cHours">Hours per year at this condition</label><output id="oHours">2 500 h</output></div>
+          <div class="f-row"><label for="cHours">Hours per year at this condition</label><span class="f-val"><input class="f-num" id="oHours" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Hours per year, type a value"><i>h</i></span></div>
           <input type="range" id="cHours" min="0" max="8760" step="10" value="2500">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cCop">COP of the plant it replaces</label><output id="oCop">2.8</output></div>
+          <div class="f-row"><label for="cCop">COP of the plant it replaces</label><span class="f-val"><input class="f-num" id="oCop" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="COP, type a value"></span></div>
           <input type="range" id="cCop" min="1" max="6" step="0.1" value="2.8">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cPrice">Electricity price (EGP/kWh, edit to your tariff)</label><output id="oPrice">2.00</output></div>
+          <div class="f-row"><label for="cPrice">Electricity price (EGP/kWh, edit to your tariff)</label><span class="f-val"><input class="f-num" id="oPrice" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Electricity price, type a value"></span></div>
           <input type="range" id="cPrice" min="0.5" max="6" step="0.05" value="2">
         </div>
         <div class="field">
-          <div class="f-row"><label for="cEf">Grid emission factor (kg CO₂/kWh)</label><output id="oEf">0.50</output></div>
+          <div class="f-row"><label for="cEf">Grid emission factor (kg CO₂/kWh)</label><span class="f-val"><input class="f-num" id="oEf" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Grid emission factor, type a value"></span></div>
           <input type="range" id="cEf" min="0.1" max="1" step="0.01" value="0.5">
         </div>
         <div class="calc-btns">
