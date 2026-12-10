@@ -83,7 +83,7 @@
       navLinks.forEach(function (a) { a.classList.toggle("active", a.getAttribute("href") === "#" + e.target.id); });
     });
   }, { rootMargin: "-45% 0px -50% 0px" });
-  ["challenge", "system", "simulators", "calculator", "access", "team"].forEach(function (id) { var el = document.getElementById(id); if (el) secObs.observe(el); });
+  ["new", "challenge", "system", "simulators", "calculator", "access", "team"].forEach(function (id) { var el = document.getElementById(id); if (el) secObs.observe(el); });
 
   /* -------------------------------------------------------------- reveal */
   var revObs = new IntersectionObserver(function (es) {
