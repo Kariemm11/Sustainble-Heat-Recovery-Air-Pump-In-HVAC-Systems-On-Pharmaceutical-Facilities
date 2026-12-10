@@ -532,18 +532,6 @@ var doors=new THREE.Group(); unit.add(doors);
     anchor:new THREE.Vector3(2.9,YS,0),off:new THREE.Vector3(-0.2,-2.4,1.2)});
 })();
 
-(function humidifier(){
-  var g=new THREE.Group();
-  var hm=std(new THREE.Color('#9fb6c7'),{m:0.85,r:0.28});
-  for(var i=0;i<3;i++) g.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.055,0.055,1.65,10),hm),4.8,YS+0.05,-0.9+i*0.9));
-  g.add(at(box(0.14,0.14,D-0.7,hm),4.8,YS-0.82,0));
-  g.add(at(box(0.52,0.92,0.46,M.frame),4.8,Y0-0.55,Z1+0.42));
-  g.add(at(box(0.56,0.07,D-0.5,M.inner),4.8,YS-0.95,0));
-  aux.add(g);
-  labels.push({text:'Steam humidifier',sub:'lance bank + drip tray',tier:'aux',
-    anchor:new THREE.Vector3(4.8,YS,0),off:new THREE.Vector3(1.9,-2.2,1.0)});
-})();
-
 function attenuator(x,y,label){
   var g=new THREE.Group();
   var sm=std(T.metal.clone(),{m:0.25,r:0.85,t:true,o:0.55,side:THREE.DoubleSide});
@@ -567,14 +555,29 @@ function sensor(x,y,z,text,sub){
 sensor( 7.2, YS+0.85, 0.75, 'Supply T + RH', 'cascade control');
 sensor(-9.4, YS+0.85, 0.75, 'TT-109 off the Cu core', 'fresh air after the non-contact pre-heat / pre-cool');
 
-(function gauges(){
-  var gm=std(new THREE.Color('#d7dde3'),{m:0.2,r:0.7});
-  [[-8.7,YS+0.55],[-2.0,YS+0.55],[0.3,YS+0.55],[7.0,YS+0.55]].forEach(function(p){
-    var d=new THREE.Mesh(new THREE.CylinderGeometry(0.17,0.17,0.08,18),gm);
-    d.rotation.x=Math.PI/2; at(d,p[0],p[1],Z1+0.08); aux.add(d);
+/* ΔP transmitters (no mechanical gauges): one across every filter and one across the supply fan.
+   Each has impulse tubes to a tap upstream (+) and downstream (−) of its filter, or the fan inlet and outlet. */
+(function dpTransmitters(){
+  var bm=std(new THREE.Color('#d7dde3'),{m:0.2,r:0.6}), lcd=std(new THREE.Color('#1d3b2f'),{m:0.1,r:0.4}),
+      tm=std(new THREE.Color('#9aa5ae'),{m:0.1,r:0.6}), up=new THREE.Vector3(0,1,0), zt=Z1+0.1, yt=YS+0.25, y=YS+0.62;
+  function tube(a,b){
+    var d=b.clone().sub(a), l=d.length(); if(l<1e-3) return;
+    var c=new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.025,l,8),tm);
+    c.quaternion.setFromUnitVectors(up,d.normalize()); c.position.copy(a).add(b).multiplyScalar(0.5); aux.add(c);
+  }
+  // transmitter x, upstream tap x, downstream tap x: pre-filter, panel, bag, supply fan, HEPA
+  [[-8.7,-9.05,-8.35],[-2.0,-2.35,-1.65],[0.75,0.15,1.40],[5.9,5.25,6.45],[7.15,6.75,7.55]].forEach(function(p){
+    aux.add(at(box(0.40,0.30,0.16,bm),p[0],y,Z1+0.10));
+    aux.add(at(box(0.24,0.12,0.02,lcd),p[0],y+0.03,Z1+0.19));
+    [p[1],p[2]].forEach(function(tx,k){
+      var bx=p[0]+(k?0.1:-0.1), tap=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.05,0.06,10),M.frame);
+      tap.rotation.x=Math.PI/2; aux.add(at(tap,tx,yt,Z1+0.04));
+      tube(new THREE.Vector3(bx,y-0.15,zt),new THREE.Vector3(bx,yt,zt));
+      tube(new THREE.Vector3(bx,yt,zt),new THREE.Vector3(tx,yt,zt));
+    });
   });
-  labels.push({text:'Filter ΔP gauges',sub:'4 × 0–500 Pa',tier:'aux',
-    anchor:new THREE.Vector3(0.3,YS+0.55,Z1+0.08),off:new THREE.Vector3(-0.8,-2.6,1.3)});
+  labels.push({text:'ΔP transmitters',sub:'every filter + the supply fan · alarm at final ΔP',tier:'aux',
+    anchor:new THREE.Vector3(0.75,y,Z1+0.18),off:new THREE.Vector3(-0.8,-2.6,1.3)});
 })();
 
 (function controlPanel(){
