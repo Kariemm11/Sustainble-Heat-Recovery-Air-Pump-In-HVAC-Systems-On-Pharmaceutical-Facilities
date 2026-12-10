@@ -510,7 +510,7 @@ html,body{overflow-x:clip}
 .u{text-transform:none!important}   /* keep µm lower case inside upper-case headings */
 
 /* ------------------------------------------------------------ what's new */
-.new-sec{padding-bottom:clamp(40px,6vw,80px)}
+.new-sec{padding-top:0}
 .cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 @media (max-width:1020px){.cards3{grid-template-columns:1fr 1fr}.cards3>:last-child{grid-column:1/-1}}
 @media (max-width:640px){.cards3{grid-template-columns:1fr}}
