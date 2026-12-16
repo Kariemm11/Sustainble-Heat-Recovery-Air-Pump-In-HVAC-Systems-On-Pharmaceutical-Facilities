@@ -138,13 +138,13 @@ input[type=range]{width:100%;accent-color:var(--fresh);margin:0}
 
     <div class="legend">
       <h1>AHU + heat-recovery air-pump unit</h1>
-      <p class="sub">One R32 circuit · 5 000 m³/h · 100 % fresh air, once through · Cu plate core (Ra ≤ 0.8 µm) · PT-102 / DV-101 HEPA diversion · H13 HEPA</p>
+      <p class="sub">One R32 circuit · 5 000 m³/h · 100 % fresh air, once through · Cu plate core (Ra ≤ 0.8 µm) · PT-102 / DV-101 exhaust bypass · H13 HEPA</p>
       <div class="keys">
         <div class="key"><span class="sw" style="background:var(--fresh)"></span><b>Outdoor / fresh air</b></div>
         <div class="key"><span class="sw" style="background:var(--return)"></span><b>Clean-room exhaust</b></div>
         <div class="key"><span class="sw" style="background:var(--mix)"></span><b>Supply air (100 % fresh)</b></div>
         <div class="key"><span class="sw" style="background:var(--refrig)"></span><b>Refrigerant</b></div>
-        <div class="key"><span class="sw" style="background:#d6336c"></span><b>Dirty exhaust → outer HEPA</b></div>
+        <div class="key"><span class="sw" style="background:#d6336c"></span><b>Dirty exhaust → bypass</b></div>
       </div>
     </div>
 
@@ -163,7 +163,7 @@ input[type=range]{width:100%;accent-color:var(--fresh);margin:0}
         <span class="lbl">Exhaust (PT-102 → DV-101)</span>
         <div class="seg" id="segExh">
           <button data-v="clean" aria-pressed="true">Clean → Cu core</button>
-          <button data-v="dirty" aria-pressed="false">Contaminated → HEPA</button>
+          <button data-v="dirty" aria-pressed="false">Contaminated → bypass</button>
         </div>
       </div>
 
@@ -734,8 +734,9 @@ modUnit.add(coilExtract);                       // the evaporator sits in its ex
 
 /* --- exhaust from the clean rooms, as on the rig: H14 BIBO exhaust terminals → exhaust main →
    PT-102 particle sensor → DV-101 two-position diverter → the air-pump unit's Cu core → FAN-103 →
-   roof stack. Contaminated (PT-102 over the trip level): DV-101 → outer BIBO HEPA → FAN-103B →
-   bypass stack. Spring return to the HEPA; a lost reading also diverts. --- */
+   roof stack. Contaminated (PT-102 over the trip level): DV-101 → FAN-103B → bypass stack, never through
+   the Cu core (the air was already H14-filtered at the terminals). Spring return to the bypass; a lost reading
+   also diverts. --- */
 var EXH={dirty:false}, CONTAM=new THREE.Color('#d6336c');
 var EY=1.2, EZ=-4.2, DVX=-4.5, PTX=-1.0, STX=MX0-1.6;
 function rseg(a,b,w,h,mat){                 // one straight rectangular duct run
@@ -752,7 +753,7 @@ function rseg(a,b,w,h,mat){                 // one straight rectangular duct run
   ducts.add(at(box(1.0,1.5,1.7,dm),DVX,EY+0.1,EZ));
   var blade=at(box(0.05,1.2,1.5,M.frame),DVX,EY+0.1,EZ); blade.rotation.z=0.55; ducts.add(blade);
   ducts.add(at(box(0.5,0.4,0.5,std(new THREE.Color('#e0a020'),{m:0.3,r:0.5})),DVX,EY+0.2,EZ+1.1));
-  labels.push({text:'DV-101 diverter',sub:'2-position · spring return to the HEPA',
+  labels.push({text:'DV-101 diverter',sub:'three-way · spring return to the bypass',
     anchor:new THREE.Vector3(DVX,EY+0.6,EZ),off:new THREE.Vector3(0.6,1.0,0.6)});
   ducts.add(at(box(0.5,0.42,0.4,std(new THREE.Color('#f2f2f2'),{m:0.1,r:0.6})),PTX,EY+0.75,EZ));
   ducts.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.04,0.6,8),M.frame),PTX,EY+0.3,EZ));
@@ -760,18 +761,11 @@ function rseg(a,b,w,h,mat){                 // one straight rectangular duct run
     anchor:new THREE.Vector3(PTX,EY+0.75,EZ),off:new THREE.Vector3(0.9,0.9,0.4)});
   labels.push({text:'Exhaust main from the clean rooms',sub:'after the H14 BIBO exhaust terminals',tier:'aux',
     anchor:new THREE.Vector3(9.0,EY,EZ),off:new THREE.Vector3(0.4,1.0,-0.4)});
-  rseg([DVX,EY+0.85,EZ],[DVX,EY+1.5,EZ],1.1,1.1,dm);
-  ducts.add(at(box(1.8,1.6,1.8,std(new THREE.Color('#c9d1d8'),{m:0.6,r:0.35})),DVX,EY+2.3,EZ));
-  var ring=new THREE.Mesh(new THREE.TorusGeometry(0.38,0.06,8,24),std(new THREE.Color('#3a4652'),{m:0.5,r:0.4}));
-  at(ring,DVX,EY+2.3,EZ+0.95); ducts.add(ring);
-  var bag=new THREE.Mesh(new THREE.SphereGeometry(0.38,16,10),std(new THREE.Color('#f4f0d8'),{m:0,r:0.9,t:true,o:0.6}));
-  bag.scale.set(0.95,0.95,1.4); at(bag,DVX,EY+2.2,EZ+1.3); ducts.add(bag);
-  labels.push({text:'Outer BIBO HEPA (H14)',sub:'bag-in / bag-out · dirty exhaust only',
-    anchor:new THREE.Vector3(DVX,EY+3.1,EZ),off:new THREE.Vector3(0.9,0.7,0.2)});
+  rseg([DVX,EY+0.85,EZ],[DVX,EY+3.2,EZ],1.1,1.1,dm);
   ducts.add(at(new THREE.Mesh(new THREE.CylinderGeometry(0.55,0.55,0.8,20),M.frame),DVX,EY+3.6,EZ));
   rseg([DVX,EY+4.0,EZ],[DVX,EY+6.2,EZ],0.9,0.9,dm);
   ducts.add(at(box(1.5,0.08,1.5,M.frame),DVX,EY+6.6,EZ));
-  labels.push({text:'FAN-103B + bypass stack',sub:'filtered discharge above the roof',tier:'aux',
+  labels.push({text:'FAN-103B + bypass stack',sub:'dirty exhaust skips the Cu core · above the roof',tier:'aux',
     anchor:new THREE.Vector3(DVX,EY+5.2,EZ),off:new THREE.Vector3(-0.7,0.6,0.2)});
   rseg([MX0-1.0,MY,MZL],[STX,MY,MZL],1.3,1.0,dm);
   rseg([STX,MY,MZL],[STX,MY+7.0,MZL],1.1,1.1,dm);
@@ -1049,7 +1043,7 @@ function updateRefrig(dt,speed,dir){
 /* 100 % fresh air, once through, one Cu plate core (effectiveness e1) in the air-pump unit. The
    fresh air is pre-heated / pre-cooled through the plates without touching the exhaust; the AHU
    trims it to the supply set point. The air pump's exhaust-air coil sits after the Cu core.
-   Contaminated exhaust: DV-101 sends it through the outer HEPA, the core sees no exhaust, and in
+   Contaminated exhaust: DV-101 sends it round through FAN-103B, the core sees no exhaust, and in
    winter the air pump is locked out (backup heat); in summer it rejects to the outdoor condenser. */
 var P={ flow:5000, e1:60,
   winter:{oat:-2, room:22, sup:22},
@@ -1080,7 +1074,7 @@ function compute(season){
   var s=P[season], CAP=P.flow*1.2*1.006/3600, d=EXH.dirty;
   var e=d?0:P.e1/100;                            // no exhaust in the core while diverted
   var head=P.e1+' % Cu-core effectiveness, 100 % fresh air at '+P.flow+' m³/h.'+
-    (d?' PT-102 over the trip level: DV-101 → outer BIBO HEPA, no recovery.':'');
+    (d?' PT-102 over the trip level: DV-101 → FAN-103B bypass, no recovery.':'');
   var T1=s.oat+e*(s.room-s.oat);                 // fresh air off the Cu core
   var R1=s.room-e*(s.room-s.oat);                // exhaust off the Cu core
   if(season==='winter'){
@@ -1091,7 +1085,7 @@ function compute(season){
           ['f','Off the Cu core',T1,'no exhaust in the core'],
           ['m','Supply air',s.sup,dK(s.sup-T1)+' backup pre-heat'],
           ['r','Clean-room exhaust',s.room,'PT-102 over the trip level'],
-          ['r','Outer BIBO HEPA',s.room,'H14 · FAN-103B'],
+          ['r','Exhaust bypass',s.room,'FAN-103B · no recovery'],
           ['r','Bypass stack',s.room,'filtered, above the roof']],
       kpi:[['Free recovered heat',kw(0)],['Air pump output',kw(0)+' (locked out)'],
            ['Backup heat',kw(Qpre)],['Lost recovery',kw(CAP*(P.e1/100)*(s.room-s.oat))]]};
@@ -1126,7 +1120,7 @@ function compute(season){
         ['f','Off the Cu core',T1,d?'no exhaust in the core':dK(T1-s.oat)+' free pre-cooling'],
         ['m','Off cooling coil',Ucc,dK(Ucc-T1)+' · dehumidified'],
         ['m','Supply air',s.sup,dK(s.sup-Ucc)+' reheat'],
-        d?['r','Outer BIBO HEPA',s.room,'H14 · FAN-103B']:['r','Exhaust off the Cu core',R1,dK(R1-s.room)+' absorbed'],
+        d?['r','Exhaust bypass',s.room,'FAN-103B · no recovery']:['r','Exhaust off the Cu core',R1,dK(R1-s.room)+' absorbed'],
         d?['r','Bypass stack',s.room,'filtered, above the roof']:['r','Exhaust to the roof stack',Uexh,Qout>0.1?dK(Uexh-R1)+' · rest outdoors':dK(Uexh-R1)+' rejected']],
     kpi:[['Free pre-cooling',kw(Ufree)],['Cooling output',kw(Qcool)],
          ['Compressor input',kw(Ws)],['Cooling EER',EER.toFixed(1)],

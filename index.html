@@ -139,7 +139,7 @@
       <article class="card tilt reveal" style="--d:.16s">
         <div class="card-ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M4 14h16M9 4v16M14 4v16"/></svg></div>
         <h3>HEPA & pressure cascades</h3>
-        <p>Bag-in/bag-out H14 HEPA on every supply and exhaust terminal, a particle sensor (PT-102) that diverts dirty exhaust through an outer BIBO HEPA (DV-101), and room pressure cascades rule out any leak path between supply and exhaust.</p>
+        <p>Bag-in/bag-out H14 HEPA on every supply and exhaust terminal, a particle sensor (PT-102) that diverts dirty exhaust round the Cu core (DV-101), and room pressure cascades rule out any leak path between supply and exhaust.</p>
       </article>
       <article class="card tilt reveal" style="--d:.24s">
         <div class="card-ic"><svg viewBox="0 0 24 24"><path d="M14 14.8V4a2 2 0 1 0-4 0v10.8a4 4 0 1 0 4 0z"/></svg></div>
@@ -176,7 +176,7 @@
       <div class="gt-row"><p><b>Dust and microbes settle on heat-exchanger surfaces</b> and grow there.</p><p><b>Plates polished to Ra ≤ 0.8 µm, bare copper:</b> no deep scratches for particles, residue or micro-organisms to lodge in, and the copper itself is antimicrobial (see below).</p></div>
       <div class="gt-row"><p><b>A plate core can leak</b> through a pinhole or a failed seal.</p><p><b>Pressure points the safe way:</b> FAN-101 pushes the fresh air through the core and FAN-103 pulls the exhaust, so the fresh side is always at the higher pressure. A pinhole leaks clean air into the exhaust, never the reverse.</p></div>
       <div class="gt-row"><p><b>The exhaust may carry product</b> — powder, aerosol, live organisms.</p><p><b>Filtered before it is touched:</b> every exhaust terminal is an H14 bag-in/bag-out HEPA, so only filtered exhaust ever reaches the core.</p></div>
-      <div class="gt-row"><p><b>A release or a failed filter</b> would send contaminated air through the recovery device.</p><p><b>Watched and diverted:</b> PT-102 counts particles in the exhaust. Above the trip level, DV-101 sends the exhaust through an outer BIBO HEPA instead of the core, within seconds. It is spring return: a power cut or a lost signal also diverts.</p></div>
+      <div class="gt-row"><p><b>A release or a failed filter</b> would send contaminated air through the recovery device.</p><p><b>Watched and diverted:</b> PT-102 counts particles in the exhaust. Above the trip level, DV-101 sends the exhaust round the core to the roof stack, within seconds. It is spring return: a power cut or a lost signal also diverts.</p></div>
       <div class="gt-row"><p><b>Recirculation spreads contamination</b> between rooms and batches.</p><p><b>Nothing comes back:</b> 100 % fresh air, no mixing box, no recirculation, no exhaust inside the AHU. The exhaust leaves through a roof stack, away from the fresh-air intake.</p></div>
       <div class="gt-row"><p><b>Filter changes expose people</b> to what the filters caught.</p><p><b>Bag-in/bag-out everywhere:</b> every supply and exhaust filter is changed inside a sealed bag, without anyone touching it.</p></div>
     </div>
@@ -331,7 +331,7 @@
         </div>
         <div class="sim-body">
           <h3>Heat recovery air-pump unit</h3>
-          <p>The air-pump unit, the only exhaust path: a non-contact Cu plate core (Ra ≤ 0.8 µm), two filters, two fans and an R32 coil, with PT-102 and DV-101 sending dirty exhaust through an outer BIBO HEPA instead.</p>
+          <p>The air-pump unit, the only exhaust path: a non-contact Cu plate core (Ra ≤ 0.8 µm), two filters, two fans and an R32 coil, with PT-102 and DV-101 sending dirty exhaust round it instead.</p>
           <ul class="chips"><li>3 500 m³/h</li><li>Cu plate core</li><li>PT-102 → DV-101</li></ul>
           <div class="sim-acts">
             <button class="btn btn-primary btn-sm" data-launch="heat-recovery">Launch here</button>
@@ -367,8 +367,8 @@
         </div>
         <div class="sim-body">
           <h3>AHU + heat recovery air pump</h3>
-          <p>The complete proposal, as on the test rig: the exhaust goes straight from the clean rooms through PT-102 and DV-101 to the air-pump unit's Cu core; the AHU runs on 100 % fresh air. Switch the exhaust to contaminated to see the HEPA diversion.</p>
-          <ul class="chips"><li>100 % fresh air</li><li>One R32 circuit</li><li>HEPA diversion</li></ul>
+          <p>The complete proposal, as on the test rig: the exhaust goes straight from the clean rooms through PT-102 and DV-101 to the air-pump unit's Cu core; the AHU runs on 100 % fresh air. Switch the exhaust to contaminated to see it bypass the Cu core.</p>
+          <ul class="chips"><li>100 % fresh air</li><li>One R32 circuit</li><li>Exhaust bypass</li></ul>
           <div class="sim-acts">
             <button class="btn btn-primary btn-sm" data-launch="heat-pump-ahu">Launch here</button>
             <a class="btn btn-ghost btn-sm" href="simulators/heat-pump-ahu.html" data-transition>Full screen ↗</a>
@@ -385,7 +385,7 @@
         </div>
         <div class="sim-body">
           <h3>Clean-room test rig</h3>
-          <p>The whole system at work in a 1.0 × 0.5 m acrylic box: 100 % fresh air, BIBO H14 HEPA terminals (three in the ceiling, two of them over the operator, an LAF over the vial filler, three low-level exhausts), PT-102 / DV-101 diversion to an outer HEPA, and a live HMI.</p>
+          <p>The whole system at work in a 1.0 × 0.5 m acrylic box: 100 % fresh air, BIBO H14 HEPA terminals (three in the ceiling, two of them over the operator, an LAF over the vial filler, three low-level exhausts), PT-102 / DV-101 diversion round the Cu core, and a live HMI.</p>
           <ul class="chips"><li>Live HMI</li><li>BIBO HEPA</li><li>Grade A / B zones</li></ul>
           <div class="sim-acts">
             <button class="btn btn-primary btn-sm" data-launch="clean-room">Launch here</button>
