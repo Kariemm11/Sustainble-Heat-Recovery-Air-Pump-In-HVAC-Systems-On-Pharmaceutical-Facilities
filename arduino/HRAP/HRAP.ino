@@ -1,5 +1,5 @@
 /*
-  VX-HVAC1: 5 fan / blower groups, 4 temperature sensors and a 16x2 I2C LCD (HMI)
+  HRAP: 5 fan / blower groups, 4 temperature sensors and a 16x2 I2C LCD (HMI)
 
   Sensors
     A0  DHT11 (was labelled DHT22)  THE VIAL FILLING ROOM   temperature + humidity
@@ -379,7 +379,7 @@ void printTelemetry() {
 
 // --- Print the User Inputs (at start-up and on the 'i' command) ---
 void printUserInputs() {
-  Serial.println(F("=== VX-HVAC1 user inputs ==="));
+  Serial.println(F("=== HRAP user inputs ==="));
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     const SensorConfig &s = SENSORS[i];
     Serial.print(F("Sensor "));
@@ -453,7 +453,7 @@ void setup() {
   lcd.init();
   lcd.backlight();
   lcd.setCursor(0, 0);
-  lcd.print(F("VX-HVAC1 Online"));
+  lcd.print(F("HRAP Online"));
   lcd.setCursor(0, 1);
   lcd.print(F("Fans: 100% Safe"));
 
