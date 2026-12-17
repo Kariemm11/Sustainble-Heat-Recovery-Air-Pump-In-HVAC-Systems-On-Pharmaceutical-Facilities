@@ -12,6 +12,8 @@
     Keep the leads short. For long leads, add the R-C damper from the LM35 datasheet
     (75 ohm in series with 1 uF, from Vout to GND).
 
+  Heat recovery: Q = air density x airflow x cp x (T AFTER RECOVERY UNIT - T FRESH AIR ZONE)
+
   Serial Monitor (115200 baud) commands:
     0 ... 9   all fans 0 % ... 90 %
     f         all fans 100 %
@@ -70,6 +72,15 @@ const float MAX_POWER_WATTS    = 48.0;   // rated power of all 5 fan groups at 1
 const float GRID_CO2_G_PER_KWH = 450.0;  // grid emission factor (g CO2 per kWh)
 const float GRADE_B_MIN_ACH    = 40.0;   // below this ACH the HMI shows "LOW!" (Grade B warning)
 
+// ---- 3b. Heat recovery (fresh air through the recovery unit) ----
+// Rows of the SENSORS table above (first row = 0). Change these if you re-order the rows.
+const uint8_t HR_IN_SENSOR  = 0;         // FRESH AIR ZONE: fresh air before the recovery unit
+const uint8_t HR_OUT_SENSOR = 1;         // AFTER RECOVERY UNIT: fresh air after it
+const float AIR_DENSITY_KG_M3 = 1.2;     // air density (kg/m3)
+const float AIR_CP_J_KGK      = 1005.0;  // specific heat of air (J/kg.K)
+const float HR_MIN_DELTA_C    = 0.5;     // smaller temperature rises count as no recovery (LM35 step ~0.5 degC)
+const float HR_PLANT_COP      = 1.0;     // what the recovered heat replaces: 1.0 = electric heater, ~3 = heat pump / chiller
+
 // ---- 4. Fan / blower groups (L298N PWM pins) ----
 // On an Uno or Nano only pins 3, 5, 6, 9, 10 and 11 give PWM; pins 7 and 8 need a Mega.
 const uint8_t NUM_GROUPS = 5;
@@ -91,7 +102,9 @@ const unsigned long NAME_SCROLL_STEP_MS = 350;   // scroll speed for names longe
 // =====================================================================
 
 const uint8_t NUM_SENSORS = sizeof(SENSORS) / sizeof(SENSORS[0]);
-const uint8_t NUM_SCREENS = NUM_SENSORS + 3;  // one per sensor, then ventilation, energy, CO2
+const uint8_t NUM_SCREENS = NUM_SENSORS + 5;  // one per sensor, then ventilation, energy, CO2, 2 x heat recovery
+static_assert(HR_IN_SENSOR < NUM_SENSORS && HR_OUT_SENSOR < NUM_SENSORS,
+              "HR_IN_SENSOR and HR_OUT_SENSOR must be rows of the SENSORS table");
 
 LiquidCrystal_I2C lcd(LCD_I2C_ADDRESS, LCD_COLS, LCD_ROWS);
 
@@ -103,6 +116,13 @@ float savingPercent       = 0.0;
 float energySavedWh       = 0.0;
 float co2FootprintGrams   = 0.0;
 float co2SavedGrams       = 0.0;
+
+// --- Heat Recovery State ---
+bool  hrValid             = false;  // both recovery sensors give a temperature
+float hrDeltaC            = 0.0;    // T after recovery unit - T fresh air (+ = pre-heating, - = pre-cooling)
+float hrWatts             = 0.0;    // heat recovered now (W)
+float hrRecoveredWh       = 0.0;    // heat recovered since start-up (Wh)
+float hrCo2SavedGrams     = 0.0;    // CO2 avoided by the recovered heat (g)
 
 // --- Sensor Readings ---
 float   sensorTempC[NUM_SENSORS];
@@ -249,6 +269,21 @@ void updateHVACMetrics(unsigned long now) {
   // 3. Carbon Footprint & CO2 Saved: grams = kWh * Emission_Factor
   co2FootprintGrams += (usedWh / 1000.0) * GRID_CO2_G_PER_KWH;
   co2SavedGrams = (energySavedWh / 1000.0) * GRID_CO2_G_PER_KWH;
+
+  // 4. Heat Recovery: Q = rho x V x cp x dT, with V the fresh airflow through the unit
+  hrValid = sensorOk[HR_IN_SENSOR] && sensorOk[HR_OUT_SENSOR];
+  hrDeltaC = 0.0;
+  hrWatts = 0.0;
+  if (hrValid) {
+    hrDeltaC = sensorTempC[HR_OUT_SENSOR] - sensorTempC[HR_IN_SENSOR];
+    if (fabs(hrDeltaC) >= HR_MIN_DELTA_C) {
+      float massFlowKgS = AIR_DENSITY_KG_M3 * currentAirflow / 60.0;  // m3/min -> kg/s
+      hrWatts = massFlowKgS * AIR_CP_J_KGK * fabs(hrDeltaC);         // pre-heating or pre-cooling
+    }
+  }
+  hrRecoveredWh += hrWatts * elapsedHours;
+  // CO2 avoided: the heater / cooler would have used (recovered heat / COP) of grid electricity
+  hrCo2SavedGrams = (hrRecoveredWh / HR_PLANT_COP / 1000.0) * GRID_CO2_G_PER_KWH;
 }
 
 // --- Grade B Ventilation Check ---
@@ -343,9 +378,9 @@ void updateLCD() {
       lcd.print(F("W"));
       break;
 
-    case 1:  // Energy:  "Saving now:27%"  /  "Saved: 12.34Wh"
+    case 1:  // Fan energy:  "Fan saving:66%"  /  "Saved: 12.34Wh"
       lcd.setCursor(0, 0);
-      lcd.print(F("Saving now:"));
+      lcd.print(F("Fan saving:"));
       lcd.print(savingPercent, 0);
       lcd.print(F("%"));
       lcd.setCursor(0, 1);
@@ -360,6 +395,35 @@ void updateLCD() {
       lcd.setCursor(0, 1);
       lcd.print(F("CO2 save:"));
       lcdPrintTotal(co2SavedGrams, F("g"), F("kg"));
+      break;
+
+    case 3:  // Heat recovery now:  "HR: PRE-HEATING"  /  "dT:+4.9C Q:49W"
+      lcd.setCursor(0, 0);
+      if (!hrValid)            lcd.print(F("HR: SENSOR ERR"));
+      else if (hrWatts == 0.0) lcd.print(F("HR: NO RECOVERY"));
+      else if (hrDeltaC > 0)   lcd.print(F("HR: PRE-HEATING"));
+      else                     lcd.print(F("HR: PRE-COOLING"));
+      lcd.setCursor(0, 1);
+      if (hrValid) {
+        lcd.print(F("dT:"));
+        if (hrDeltaC >= 0) lcd.print(F("+"));
+        lcd.print(hrDeltaC, fabs(hrDeltaC) < 9.95 ? 1 : 0);  // whole degrees from 10 degC, to fit 16 characters
+        lcd.print((char)223);  // degree sign
+        lcd.print(F("C Q:"));
+        lcd.print(hrWatts, 0);
+        lcd.print(F("W"));
+      } else {
+        lcd.print(F("check LM35s"));
+      }
+      break;
+
+    case 4:  // Heat recovery totals:  "HR save:49.07Wh"  /  "HR CO2:22.08g"
+      lcd.setCursor(0, 0);
+      lcd.print(F("HR save:"));
+      lcdPrintTotal(hrRecoveredWh, F("Wh"), F("kWh"));
+      lcd.setCursor(0, 1);
+      lcd.print(F("HR CO2:"));
+      lcdPrintTotal(hrCo2SavedGrams, F("g"), F("kg"));
       break;
   }
 }
@@ -407,6 +471,21 @@ void printTelemetry() {
   Serial.print(co2FootprintGrams, 2);
   Serial.print(F("g save:"));
   Serial.print(co2SavedGrams, 2);
+  Serial.print(F("g | HR:"));
+  if (!hrValid) {
+    Serial.print(F("sensor error"));
+  } else {
+    Serial.print(F(" dT:"));
+    if (hrDeltaC >= 0) Serial.print(F("+"));
+    Serial.print(hrDeltaC, 1);
+    Serial.print(F("C Q:"));
+    Serial.print(hrWatts, 1);
+    Serial.print(F("W"));
+  }
+  Serial.print(F(" saved:"));
+  Serial.print(hrRecoveredWh, 2);
+  Serial.print(F("Wh CO2:"));
+  Serial.print(hrCo2SavedGrams, 2);
   Serial.println(F("g"));
 }
 
@@ -449,6 +528,12 @@ void printUserInputs() {
   Serial.print(F(" W | Grid CO2: "));
   Serial.print(GRID_CO2_G_PER_KWH, 0);
   Serial.println(F(" g/kWh"));
+  Serial.print(F("Heat recovery: "));
+  Serial.print(SENSORS[HR_IN_SENSOR].name);
+  Serial.print(F(" -> "));
+  Serial.print(SENSORS[HR_OUT_SENSOR].name);
+  Serial.print(F(" | plant COP "));
+  Serial.println(HR_PLANT_COP, 1);
   Serial.println(F("Commands: 0-9 = fans 0-90 %, f = 100 %, i = show these inputs"));
 }
 
