@@ -62,6 +62,7 @@ const float MAX_AIRFLOW_M3_MIN = 0.5;    // design airflow at 100 % fan speed (m
 const float ROOM_VOLUME_M3     = 0.5;    // room volume: 1 m x 1 m x 0.5 m = 0.5 m3
 const float MAX_POWER_WATTS    = 48.0;   // rated power of all 5 fan groups at 100 % (W)
 const float GRID_CO2_G_PER_KWH = 450.0;  // grid emission factor (g CO2 per kWh)
+const float GRADE_B_MIN_ACH    = 40.0;   // below this ACH the HMI shows "LOW!" (Grade B warning)
 
 // ---- 4. Fan / blower groups (L298N PWM pins) ----
 // On an Uno or Nano only pins 3, 5, 6, 9, 10 and 11 give PWM; pins 7 and 8 need a Mega.
@@ -233,6 +234,11 @@ void updateHVACMetrics(unsigned long now) {
   co2SavedGrams = (energySavedWh / 1000.0) * GRID_CO2_G_PER_KWH;
 }
 
+// --- Grade B Ventilation Check ---
+bool achIsGradeB() {
+  return currentACH + 0.05 >= GRADE_B_MIN_ACH;  // 0.05 absorbs float rounding
+}
+
 // --- LCD Helpers ---
 // Prints text on one LCD line from character 'start', cut and padded to the LCD width
 void lcdPrintLine(uint8_t row, const char *text, uint8_t start = 0) {
@@ -300,11 +306,12 @@ void updateLCD() {
   }
 
   switch (screenIndex - NUM_SENSORS) {
-    case 0:  // Ventilation:  "ACH: 100.0 /h"  /  "Fan:100% P:48.0W"
+    case 0:  // Ventilation:  "ACH:60.0/h Gr.B" (or "ACH:36.0/h LOW!")  /  "Fan:100% P:48.0W"
       lcd.setCursor(0, 0);
-      lcd.print(F("ACH: "));
+      lcd.print(F("ACH:"));
       lcd.print(currentACH, 1);
-      lcd.print(F(" /h"));
+      lcd.print(F("/h "));
+      lcd.print(achIsGradeB() ? F("Gr.B") : F("LOW!"));
       lcd.setCursor(0, 1);
       lcd.print(F("Fan:"));
       lcd.print(currentFanPercent);
@@ -356,6 +363,7 @@ void printTelemetry() {
   Serial.print(currentFanPercent);
   Serial.print(F("% | ACH:"));
   Serial.print(currentACH, 1);
+  if (!achIsGradeB()) Serial.print(F(" (BELOW GRADE B)"));
   Serial.print(F(" | P:"));
   Serial.print(currentWatts, 1);
   Serial.print(F("W | Saving:"));
@@ -398,7 +406,9 @@ void printUserInputs() {
   Serial.println(F(" V"));
   Serial.print(F("Max airflow: "));
   Serial.print(MAX_AIRFLOW_M3_MIN, 2);
-  Serial.print(F(" m3/min | Room volume: "));
+  Serial.print(F(" m3/min | Grade B min: "));
+  Serial.print(GRADE_B_MIN_ACH, 0);
+  Serial.print(F(" ACH | Room volume: "));
   Serial.print(ROOM_VOLUME_M3, 2);
   Serial.println(F(" m3"));
   Serial.print(F("Max fan power: "));
@@ -414,10 +424,22 @@ void applyFanCommand(uint8_t pct) {
   updateHVACMetrics(millis());  // accumulate energy at the old speed first
   setAllFansPercent(pct);
   updateHVACMetrics(millis());
+
+  // Jump to the ventilation screen so the new ACH and its Grade B status are seen
+  screenIndex = NUM_SENSORS;
+  lastSwitchTime = millis();
   updateLCD();
+
   Serial.print(F("All fan groups set to "));
   Serial.print(pct);
-  Serial.println(F("%"));
+  Serial.print(F("% -> ACH "));
+  Serial.print(currentACH, 1);
+  Serial.println(F(" /h"));
+  if (!achIsGradeB()) {
+    Serial.print(F("WARNING: ACH is below Grade B (min "));
+    Serial.print(GRADE_B_MIN_ACH, 0);
+    Serial.println(F(" /h). Raise the fan speed."));
+  }
 }
 
 void setup() {
