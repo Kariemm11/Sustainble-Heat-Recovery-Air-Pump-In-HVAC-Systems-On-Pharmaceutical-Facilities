@@ -67,7 +67,7 @@ const float   LM35_ZERO_MV       = 0.0;    // datasheet output at 0 degC (mV)
 const float   LM35_MIN_VALID_C   = 2.0;    // datasheet: basic circuit from +2 degC  (below 20 mV = bad read)
 const float   LM35_MAX_VALID_C   = 100.0;  // datasheet: D grade up to +100 degC     (above 1000 mV = bad read)
 const float   LM35_ADC_REF_VOLTS = 5.00;   // Arduino ADC reference = the 5V pin; measure it with a multimeter
-const uint8_t LM35_SAMPLES       = 32;     // readings per update; the 8 lowest and 8 highest are dropped
+const uint8_t LM35_SAMPLES       = 32;     // readings per update (4 to 64); the lowest and highest quarter are dropped
 const unsigned int LM35_SAMPLE_GAP_US = 500; // spreads the readings over ~20 ms to average out fan PWM noise
 
 // ---- 2b. Bad-read filter (all sensors) ----
@@ -132,6 +132,8 @@ const uint8_t NUM_SENSORS = sizeof(SENSORS) / sizeof(SENSORS[0]);
 const uint8_t NUM_SCREENS = NUM_SENSORS + 5;  // one per sensor, then ventilation, energy, CO2, 2 x heat recovery
 static_assert(HR_IN_SENSOR < NUM_SENSORS && HR_OUT_SENSOR < NUM_SENSORS,
               "HR_IN_SENSOR and HR_OUT_SENSOR must be rows of the SENSORS table");
+static_assert(LM35_SAMPLES >= 4 && LM35_SAMPLES <= 64, "LM35_SAMPLES must be 4 to 64");
+static_assert(READ_FAILS_BEFORE_ERROR >= 1, "READ_FAILS_BEFORE_ERROR must be 1 or more");
 
 LiquidCrystal_I2C lcd(LCD_I2C_ADDRESS, LCD_COLS, LCD_ROWS);
 
