@@ -2,10 +2,10 @@
   VX-HVAC1: 5 fan / blower groups, 4 temperature sensors and a 16x2 I2C LCD (HMI)
 
   Sensors
-    A0  DHT11 (was labelled DHT22)  temperature + humidity
-    A1  DHT11                       temperature + humidity
-    A2  LM35DZ (new)                temperature, 10 mV per degree C, 0 to 100 degC
-    A3  LM35DZ (new)                temperature
+    A0  DHT11 (was labelled DHT22)  THE VIAL FILLING ROOM   temperature + humidity
+    A1  DHT11                       AFTER AHU               temperature + humidity
+    A2  LM35DZ (new)                FRESH AIR ZONE          temperature, 10 mV per degC, 0 to 100 degC
+    A3  LM35DZ (new)                AFTER RECOVERY UNIT     temperature
 
   LM35DZ wiring (flat face towards you, legs down):
     left leg = +Vs -> 5V     middle leg = Vout -> A2 or A3     right leg = GND -> GND
@@ -36,15 +36,16 @@ struct SensorConfig {
 //          Everything you normally change is in this block.
 // =====================================================================
 
-// ---- 1. Sensors and their names on the HMI (max 16 characters) ----
+// ---- 1. Sensors and their names on the HMI ----
 // Each row gets its own LCD screen. Rename, re-pin or calibrate here.
+// Names longer than 16 characters scroll along the top line of the LCD.
 // Set the A0 sensor to DHT22_SENSOR only if it is replaced with a verified DHT22.
 const SensorConfig SENSORS[] = {
-  // HMI name (max 16)   pin  type            offset degC
-  { "TT-101 Fresh Air",  A0,  DHT11_SENSOR,   0.0 },  // fresh (outdoor) air coming in
-  { "TT-106 Room Air",   A1,  DHT11_SENSOR,   0.0 },  // the conditioned room / enclosure
-  { "TT-107 Exhaust",    A2,  LM35DZ_SENSOR,  0.0 },  // NEW: exhaust air going into the core
-  { "TT-109 Off Core",   A3,  LM35DZ_SENSOR,  0.0 },  // NEW: fresh air leaving the core
+  // HMI name                 pin  type            offset degC
+  { "THE VIAL FILLING ROOM",  A0,  DHT11_SENSOR,   0.0 },  // zone 1
+  { "AFTER AHU",              A1,  DHT11_SENSOR,   0.0 },  // zone 2
+  { "FRESH AIR ZONE",         A2,  LM35DZ_SENSOR,  0.0 },  // NEW LM35DZ
+  { "AFTER RECOVERY UNIT",    A3,  LM35DZ_SENSOR,  0.0 },  // NEW LM35DZ
 };
 
 // ---- 2. LM35DZ settings ----
@@ -73,6 +74,7 @@ const uint8_t LCD_I2C_ADDRESS = 0x27;
 const uint8_t LCD_COLS = 16;
 const uint8_t LCD_ROWS = 2;
 const unsigned long DISPLAY_INTERVAL_MS = 3000;  // how long each screen stays on
+const unsigned long NAME_SCROLL_STEP_MS = 350;   // scroll speed for names longer than the LCD
 
 // =====================================================================
 //                          END OF USER INPUTS
@@ -101,6 +103,8 @@ bool  sensorOk[NUM_SENSORS];
 unsigned long lastSwitchTime = 0;
 unsigned long lastMetricTime = 0;
 uint8_t screenIndex = 0;  // 0..NUM_SENSORS-1: sensors, then ventilation, energy, CO2
+uint8_t nameScrollPos = 0;         // first character of the name shown on the LCD
+unsigned long lastScrollTime = 0;
 
 // --- Edge-Synchronized Handshake Helper ---
 bool waitForLevel(uint8_t pin, uint8_t level, unsigned int timeoutUs) {
@@ -227,12 +231,31 @@ void updateHVACMetrics(unsigned long now) {
 }
 
 // --- LCD Helpers ---
-// Prints text on one LCD line, cut to the LCD width
-void lcdPrintLine(uint8_t row, const char *text) {
+// Prints text on one LCD line from character 'start', cut and padded to the LCD width
+void lcdPrintLine(uint8_t row, const char *text, uint8_t start = 0) {
   lcd.setCursor(0, row);
-  for (uint8_t c = 0; c < LCD_COLS && text[c] != '\0'; c++) {
-    lcd.print(text[c]);
+  text += start;
+  for (uint8_t c = 0; c < LCD_COLS; c++) {
+    if (*text != '\0') {
+      lcd.print(*text++);
+    } else {
+      lcd.print(' ');
+    }
   }
+}
+
+// Scrolls a sensor name that is longer than the LCD: a short pause, then one
+// character every NAME_SCROLL_STEP_MS until the end of the name is in view
+void scrollSensorName(unsigned long now) {
+  if (screenIndex >= NUM_SENSORS) return;
+  const char *name = SENSORS[screenIndex].name;
+  uint8_t len = strlen(name);
+  if (len <= LCD_COLS || nameScrollPos >= len - LCD_COLS) return;
+  unsigned long wait = (nameScrollPos == 0) ? 2 * NAME_SCROLL_STEP_MS : NAME_SCROLL_STEP_MS;
+  if (now - lastScrollTime < wait) return;
+  lastScrollTime = now;
+  nameScrollPos++;
+  lcdPrintLine(0, name, nameScrollPos);
 }
 
 // Prints a growing total in 5 characters or fewer, then its unit.
@@ -250,9 +273,11 @@ void updateLCD() {
   lcd.clear();
 
   if (screenIndex < NUM_SENSORS) {
-    // Sensor screen:  "TT-101 Fresh Air"
+    // Sensor screen:  "AFTER AHU"
     //                 "T:24.5°C 45%RH"    (LM35DZ shows temperature only)
     uint8_t i = screenIndex;
+    nameScrollPos = 0;
+    lastScrollTime = millis();
     lcdPrintLine(0, SENSORS[i].name);
     lcd.setCursor(0, 1);
     if (!sensorOk[i]) {
@@ -451,4 +476,7 @@ void loop() {
     updateLCD();
     printTelemetry();
   }
+
+  // Long sensor names scroll along the top line
+  scrollSensorName(millis());
 }
