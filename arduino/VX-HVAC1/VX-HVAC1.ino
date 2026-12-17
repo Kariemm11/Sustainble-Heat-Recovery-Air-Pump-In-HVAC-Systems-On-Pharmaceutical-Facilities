@@ -37,15 +37,16 @@ struct SensorConfig {
 // =====================================================================
 
 // ---- 1. Sensors and their names on the HMI ----
-// Each row gets its own LCD screen. Rename, re-pin or calibrate here.
+// Each row gets its own LCD screen, shown in the order of the rows.
+// Rename, re-order, re-pin or calibrate here.
 // Names longer than 16 characters scroll along the top line of the LCD.
 // Set the A0 sensor to DHT22_SENSOR only if it is replaced with a verified DHT22.
 const SensorConfig SENSORS[] = {
   // HMI name                 pin  type            offset degC
-  { "THE VIAL FILLING ROOM",  A0,  DHT11_SENSOR,   0.0 },  // zone 1
-  { "AFTER AHU",              A1,  DHT11_SENSOR,   0.0 },  // zone 2
   { "FRESH AIR ZONE",         A2,  LM35DZ_SENSOR,  0.0 },  // NEW LM35DZ
   { "AFTER RECOVERY UNIT",    A3,  LM35DZ_SENSOR,  0.0 },  // NEW LM35DZ
+  { "AFTER AHU",              A1,  DHT11_SENSOR,   0.0 },  // zone 2
+  { "THE VIAL FILLING ROOM",  A0,  DHT11_SENSOR,   0.0 },  // zone 1
 };
 
 // ---- 2. LM35DZ settings ----
