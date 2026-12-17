@@ -38,10 +38,37 @@ struct SensorConfig {
   float offsetC;      // calibration offset in degC, added to every reading
 };
 
+struct SimRange {
+  float minC;         // lowest simulated temperature (degC)
+  float maxC;         // highest simulated temperature (degC)
+  float rh;           // simulated humidity (%RH, DHT sensors only)
+};
+
 // =====================================================================
 //                              USER INPUTS
 //          Everything you normally change is in this block.
 // =====================================================================
+
+// ---- 0. Simulated readings (while a sensor is broken) ----
+// true  = the HMI and Serial Monitor show simulated temperatures that change a little
+//         every round (marked * on the sensor screens); fans, ACH, energy, CO2 and
+//         heat recovery are worked out from them as usual
+// false = real sensors
+const bool SIMULATE_SENSORS = true;
+// One row for each row of the SENSORS table (section 1), in the same order.
+// AFTER RECOVERY UNIT is not set here: it is worked out from the Cu core so the readings agree,
+//   T after recovery = T fresh - HR_EFFECTIVENESS x (T fresh - T room)
+const SimRange SIM_RANGES[] = {
+  // min degC  max degC  %RH
+  { 34.0,      36.0,     0  },  // FRESH AIR ZONE: summer outdoor air, the warmest
+  {  0.0,       0.0,     0  },  // AFTER RECOVERY UNIT: calculated (see above)
+  { 20.0,      21.0,     52 },  // AFTER AHU: supply air into the room (inlet)
+  { 21.0,      22.0,     45 },  // THE VIAL FILLING ROOM: room / exhaust air
+};
+const uint8_t SIM_ROOM_SENSOR = 3;     // row of the room air that goes back through the core
+const float   SIM_STEP_C      = 0.3;   // biggest change per reading (degC)
+const float   SIM_STEP_RH     = 1.0;   // biggest change per reading (%RH)
+const float   SIM_RH_SPAN     = 3.0;   // humidity stays within +- this of its value above
 
 // ---- 1. Sensors and their names on the HMI ----
 // Each row gets its own LCD screen, shown in the order of the rows.
@@ -134,6 +161,9 @@ static_assert(HR_IN_SENSOR < NUM_SENSORS && HR_OUT_SENSOR < NUM_SENSORS,
               "HR_IN_SENSOR and HR_OUT_SENSOR must be rows of the SENSORS table");
 static_assert(LM35_SAMPLES >= 4 && LM35_SAMPLES <= 64, "LM35_SAMPLES must be 4 to 64");
 static_assert(READ_FAILS_BEFORE_ERROR >= 1, "READ_FAILS_BEFORE_ERROR must be 1 or more");
+static_assert(sizeof(SIM_RANGES) / sizeof(SIM_RANGES[0]) == NUM_SENSORS,
+              "SIM_RANGES needs one row for each row of the SENSORS table");
+static_assert(SIM_ROOM_SENSOR < NUM_SENSORS, "SIM_ROOM_SENSOR must be a row of the SENSORS table");
 
 LiquidCrystal_I2C lcd(LCD_I2C_ADDRESS, LCD_COLS, LCD_ROWS);
 
@@ -163,6 +193,8 @@ bool    sensorOk[NUM_SENSORS];          // a value is shown on the HMI
 bool    sensorLastReadOk[NUM_SENSORS];  // the latest read itself was good
 bool    sensorHasValue[NUM_SENSORS];    // at least one good read since start-up
 uint8_t sensorFailCount[NUM_SENSORS];   // bad reads in a row
+float   simTempC[NUM_SENSORS];          // simulated readings (SIMULATE_SENSORS)
+float   simHumRH[NUM_SENSORS];
 
 // --- Non-Blocking Screen Rotation ---
 unsigned long lastSwitchTime = 0;
@@ -254,12 +286,55 @@ bool readLM35(uint8_t pin, float &tempC, float &milliVolts) {
   return tempC >= LM35_MIN_VALID_C && tempC <= LM35_MAX_VALID_C;
 }
 
+// --- Simulated Readings (SIMULATE_SENSORS) ---
+float simRandom(float size) {  // random number from -size to +size
+  return random(-1000, 1001) * size / 1000.0;
+}
+
+// Moves a value by a small random step and keeps it inside lo..hi
+float simWalk(float value, float step, float lo, float hi) {
+  value += simRandom(step);
+  if (value > hi) value = 2 * hi - value;  // bounce back from the edge
+  if (value < lo) value = 2 * lo - value;
+  if (value > hi) value = hi;
+  if (value < lo) value = lo;
+  return value;
+}
+
+void simStart() {
+  randomSeed(micros() + analogRead(SENSORS[HR_IN_SENSOR].pin) * 31UL + analogRead(SENSORS[HR_OUT_SENSOR].pin));
+  for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+    const SimRange &r = SIM_RANGES[i];
+    simTempC[i] = r.minC + random(0, 1001) * (r.maxC - r.minC) / 1000.0;
+    simHumRH[i] = r.rh;
+  }
+}
+
+bool simulateSensor(uint8_t i, float &tempC, float &humidity) {
+  const SimRange &r = SIM_RANGES[i];
+  if (i == HR_OUT_SENSOR) {
+    // Fresh air after the Cu core: follows the fresh air and the room air
+    float fresh = simTempC[HR_IN_SENSOR];
+    float room = simTempC[SIM_ROOM_SENSOR];
+    simTempC[i] = fresh - HR_EFFECTIVENESS * (fresh - room) + simRandom(0.2);
+  } else {
+    simTempC[i] = simWalk(simTempC[i], SIM_STEP_C, r.minC, r.maxC);
+    if (r.rh > 0) simHumRH[i] = simWalk(simHumRH[i], SIM_STEP_RH, r.rh - SIM_RH_SPAN, r.rh + SIM_RH_SPAN);
+  }
+  tempC = simTempC[i];
+  humidity = simHumRH[i];
+  return true;
+}
+
 // --- Read One Sensor From the Table ---
 void readSensor(uint8_t i) {
   const SensorConfig &s = SENSORS[i];
   float t = 0, h = 0;
   bool ok;
-  if (s.type == LM35DZ_SENSOR) {
+  if (SIMULATE_SENSORS) {
+    ok = simulateSensor(i, t, h);
+    sensorMilliVolts[i] = LM35_ZERO_MV + t * LM35_MV_PER_C;  // the voltage a real LM35 would give
+  } else if (s.type == LM35DZ_SENSOR) {
     ok = readLM35(s.pin, t, sensorMilliVolts[i]);
   } else {
     ok = readDHTSensor(s.pin, s.type == DHT22_SENSOR, t, h);
@@ -425,6 +500,10 @@ void updateLCD() {
         lcd.print(F("%RH"));
       }
     }
+    if (SIMULATE_SENSORS) {
+      lcd.setCursor(LCD_COLS - 1, 1);
+      lcd.print(F("*"));  // * = simulated reading
+    }
     return;
   }
 
@@ -499,6 +578,7 @@ void updateLCD() {
 
 // --- Serial Monitor Telemetry (same names as the LCD) ---
 void printTelemetry() {
+  if (SIMULATE_SENSORS) Serial.print(F("SIMULATED | "));
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     Serial.print(SENSORS[i].name);
     Serial.print(F(": "));
@@ -570,6 +650,7 @@ void printTelemetry() {
 // --- Print the User Inputs (at start-up and on the 'i' command) ---
 void printUserInputs() {
   Serial.println(F("=== HRAP user inputs ==="));
+  if (SIMULATE_SENSORS) Serial.println(F("SENSORS SIMULATED (SIMULATE_SENSORS = true), marked * on the LCD"));
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     const SensorConfig &s = SENSORS[i];
     Serial.print(F("Sensor "));
@@ -675,6 +756,7 @@ void setup() {
   printUserInputs();
   delay(2000);
 
+  if (SIMULATE_SENSORS) simStart();
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     readSensor(i);
   }
