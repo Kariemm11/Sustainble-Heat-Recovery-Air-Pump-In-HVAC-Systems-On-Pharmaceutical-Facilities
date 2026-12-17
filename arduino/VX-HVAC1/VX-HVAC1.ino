@@ -1,0 +1,454 @@
+/*
+  VX-HVAC1: 5 fan / blower groups, 4 temperature sensors and a 16x2 I2C LCD (HMI)
+
+  Sensors
+    A0  DHT11 (was labelled DHT22)  temperature + humidity
+    A1  DHT11                       temperature + humidity
+    A2  LM35DZ (new)                temperature, 10 mV per degree C, 0 to 100 degC
+    A3  LM35DZ (new)                temperature
+
+  LM35DZ wiring (flat face towards you, legs down):
+    left leg = +Vs -> 5V     middle leg = Vout -> A2 or A3     right leg = GND -> GND
+    Keep the leads short. For long leads, add the R-C damper from the LM35 datasheet
+    (75 ohm in series with 1 uF, from Vout to GND).
+
+  Serial Monitor (115200 baud) commands:
+    0 ... 9   all fans 0 % ... 90 %
+    f         all fans 100 %
+    i         print the user inputs
+*/
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// Sensor kinds the sketch can read (used in the sensor table below)
+enum SensorType : uint8_t { DHT11_SENSOR, DHT22_SENSOR, LM35DZ_SENSOR };
+
+struct SensorConfig {
+  const char *name;   // label on the LCD and in the Serial Monitor
+  uint8_t pin;
+  SensorType type;
+  float offsetC;      // calibration offset in degC, added to every reading
+};
+
+// =====================================================================
+//                              USER INPUTS
+//          Everything you normally change is in this block.
+// =====================================================================
+
+// ---- 1. Sensors and their names on the HMI (max 16 characters) ----
+// Each row gets its own LCD screen. Rename, re-pin or calibrate here.
+// Set the A0 sensor to DHT22_SENSOR only if it is replaced with a verified DHT22.
+const SensorConfig SENSORS[] = {
+  // HMI name (max 16)   pin  type            offset degC
+  { "TT-101 Fresh Air",  A0,  DHT11_SENSOR,   0.0 },  // fresh (outdoor) air coming in
+  { "TT-106 Room Air",   A1,  DHT11_SENSOR,   0.0 },  // the conditioned room / enclosure
+  { "TT-107 Exhaust",    A2,  LM35DZ_SENSOR,  0.0 },  // NEW: exhaust air going into the core
+  { "TT-109 Off Core",   A3,  LM35DZ_SENSOR,  0.0 },  // NEW: fresh air leaving the core
+};
+
+// ---- 2. LM35DZ settings ----
+const float   LM35_ADC_REF_VOLTS = 5.00;   // measure the board's 5V pin with a multimeter and type it here
+const uint8_t LM35_SAMPLES       = 32;     // readings averaged per update (smooths ADC noise)
+const float   LM35_MIN_VALID_C   = 2.0;    // the basic LM35 circuit is specified from +2 degC
+const float   LM35_MAX_VALID_C   = 100.0;  // LM35DZ range is 0 to 100 degC; outside = "Sensor Error!"
+
+// ---- 3. Room / HVAC calibration (edit to match your enclosure / room) ----
+const float MAX_AIRFLOW_M3_MIN = 2.5;    // total airflow at 100 % fan speed (m3/min)
+const float ROOM_VOLUME_M3     = 1.5;    // volume of the conditioned space / enclosure (m3)
+const float MAX_POWER_WATTS    = 48.0;   // rated power of all 5 fan groups at 100 % (W)
+const float GRID_CO2_G_PER_KWH = 450.0;  // grid emission factor (g CO2 per kWh)
+
+// ---- 4. Fan / blower groups (L298N PWM pins) ----
+// On an Uno or Nano only pins 3, 5, 6, 9, 10 and 11 give PWM; pins 7 and 8 need a Mega.
+const uint8_t NUM_GROUPS = 5;
+const uint8_t FAN_PWM_PINS[NUM_GROUPS] = {5, 6, 7, 8, 9};
+// false = 12 V group (max PWM 255), true = 5 V group (capped at PWM 170)
+const bool FAN_IS_5V[NUM_GROUPS] = {false, false, false, true, true};
+const uint8_t MAX_PWM_12V = 255;
+const uint8_t MAX_PWM_5V  = 170;
+
+// ---- 5. LCD (HMI) ----
+const uint8_t LCD_I2C_ADDRESS = 0x27;
+const uint8_t LCD_COLS = 16;
+const uint8_t LCD_ROWS = 2;
+const unsigned long DISPLAY_INTERVAL_MS = 3000;  // how long each screen stays on
+
+// =====================================================================
+//                          END OF USER INPUTS
+// =====================================================================
+
+const uint8_t NUM_SENSORS = sizeof(SENSORS) / sizeof(SENSORS[0]);
+const uint8_t NUM_SCREENS = NUM_SENSORS + 3;  // one per sensor, then ventilation, energy, CO2
+
+LiquidCrystal_I2C lcd(LCD_I2C_ADDRESS, LCD_COLS, LCD_ROWS);
+
+// --- System State & Metrics ---
+uint8_t currentFanPercent = 100;
+float currentACH          = 0.0;
+float currentWatts        = MAX_POWER_WATTS;
+float savingPercent       = 0.0;
+float energySavedWh       = 0.0;
+float co2FootprintGrams   = 0.0;
+float co2SavedGrams       = 0.0;
+
+// --- Sensor Readings ---
+float sensorTempC[NUM_SENSORS];
+float sensorHumRH[NUM_SENSORS];  // DHT sensors only
+bool  sensorOk[NUM_SENSORS];
+
+// --- Non-Blocking Screen Rotation ---
+unsigned long lastSwitchTime = 0;
+unsigned long lastMetricTime = 0;
+uint8_t screenIndex = 0;  // 0..NUM_SENSORS-1: sensors, then ventilation, energy, CO2
+
+// --- Edge-Synchronized Handshake Helper ---
+bool waitForLevel(uint8_t pin, uint8_t level, unsigned int timeoutUs) {
+  unsigned long start = micros();
+  while (digitalRead(pin) != level) {
+    if (micros() - start > timeoutUs) return false;
+  }
+  return true;
+}
+
+// --- Unified DHT11 / DHT22 Sensor Reader ---
+bool readDHTSensor(uint8_t pin, bool isTrueDHT22, float &tempC, float &humidity) {
+  uint8_t data[5] = {0, 0, 0, 0, 0};
+
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, LOW);
+  if (isTrueDHT22) {
+    delayMicroseconds(1500);
+  } else {
+    delay(20);
+  }
+  digitalWrite(pin, HIGH);
+  delayMicroseconds(30);
+  pinMode(pin, INPUT_PULLUP);
+
+  if (!waitForLevel(pin, LOW, 150)) return false;
+  if (!waitForLevel(pin, HIGH, 150)) return false;
+  if (!waitForLevel(pin, LOW, 150)) return false;
+
+  for (int i = 0; i < 40; i++) {
+    if (!waitForLevel(pin, HIGH, 100)) return false;
+    unsigned long highStart = micros();
+    if (!waitForLevel(pin, LOW, 120)) return false;
+    unsigned long highDuration = micros() - highStart;
+
+    data[i / 8] <<= 1;
+    if (highDuration > 45) data[i / 8] |= 1;
+  }
+
+  if (((data[0] + data[1] + data[2] + data[3]) & 0xFF) != data[4]) return false;
+
+  if (isTrueDHT22) {
+    humidity = ((data[0] << 8) | data[1]) * 0.1;
+    int16_t rawTemp = ((data[2] & 0x7F) << 8) | data[3];
+    tempC = rawTemp * 0.1;
+    if (data[2] & 0x80) tempC = -tempC;
+  } else {
+    humidity = data[0] + (data[1] * 0.1);
+    tempC = data[2] + (data[3] * 0.1);
+  }
+
+  return true;
+}
+
+// --- LM35DZ Reader: 10 mV per degC, averaged over LM35_SAMPLES readings ---
+bool readLM35(uint8_t pin, float &tempC) {
+  analogRead(pin);  // discard the first reading after the ADC switches channel
+  uint32_t sum = 0;
+  for (uint8_t n = 0; n < LM35_SAMPLES; n++) {
+    sum += analogRead(pin);
+  }
+  float volts = (sum / (float)LM35_SAMPLES) * LM35_ADC_REF_VOLTS / 1024.0;
+  tempC = volts * 100.0;
+  return tempC >= LM35_MIN_VALID_C && tempC <= LM35_MAX_VALID_C;
+}
+
+// --- Read One Sensor From the Table ---
+void readSensor(uint8_t i) {
+  const SensorConfig &s = SENSORS[i];
+  float t = 0, h = 0;
+  bool ok;
+  if (s.type == LM35DZ_SENSOR) {
+    ok = readLM35(s.pin, t);
+  } else {
+    ok = readDHTSensor(s.pin, s.type == DHT22_SENSOR, t, h);
+  }
+  sensorOk[i] = ok;
+  if (ok) {
+    sensorTempC[i] = t + s.offsetC;
+    sensorHumRH[i] = h;
+  }
+}
+
+// --- Safe Fan Speed Control (0% to 100%) ---
+void setGroupSpeedPercent(uint8_t groupIndex, uint8_t percent) {
+  if (groupIndex >= NUM_GROUPS) return;
+  if (percent > 100) percent = 100;
+
+  uint8_t maxAllowed = FAN_IS_5V[groupIndex] ? MAX_PWM_5V : MAX_PWM_12V;
+  uint8_t pwmValue = map(percent, 0, 100, 0, maxAllowed);
+  analogWrite(FAN_PWM_PINS[groupIndex], pwmValue);
+}
+
+void setAllFansPercent(uint8_t percent) {
+  if (percent > 100) percent = 100;
+  currentFanPercent = percent;
+  for (uint8_t i = 0; i < NUM_GROUPS; i++) {
+    setGroupSpeedPercent(i, percent);
+  }
+}
+
+// --- Compute ACH, Energy Saving, and Carbon Footprint ---
+void updateHVACMetrics(unsigned long now) {
+  float elapsedHours = (now - lastMetricTime) / 3600000.0;
+  lastMetricTime = now;
+
+  float speedRatio = currentFanPercent / 100.0;
+
+  // 1. Air Changes per Hour: ACH = (Q_current * 60) / Room_Volume
+  float currentAirflow = MAX_AIRFLOW_M3_MIN * speedRatio;
+  currentACH = (currentAirflow * 60.0) / ROOM_VOLUME_M3;
+
+  // 2. Energy Saving via Fan Affinity Law: P_current = P_max * (Speed_Ratio)^3
+  currentWatts = MAX_POWER_WATTS * speedRatio * speedRatio * speedRatio;
+  float savedWatts = MAX_POWER_WATTS - currentWatts;
+  savingPercent = (1.0 - (speedRatio * speedRatio * speedRatio)) * 100.0;
+
+  float usedWh = currentWatts * elapsedHours;
+  energySavedWh += savedWatts * elapsedHours;
+
+  // 3. Carbon Footprint & CO2 Saved: grams = kWh * Emission_Factor
+  co2FootprintGrams += (usedWh / 1000.0) * GRID_CO2_G_PER_KWH;
+  co2SavedGrams = (energySavedWh / 1000.0) * GRID_CO2_G_PER_KWH;
+}
+
+// --- LCD Helpers ---
+// Prints text on one LCD line, cut to the LCD width
+void lcdPrintLine(uint8_t row, const char *text) {
+  lcd.setCursor(0, row);
+  for (uint8_t c = 0; c < LCD_COLS && text[c] != '\0'; c++) {
+    lcd.print(text[c]);
+  }
+}
+
+// Prints a growing total in 5 characters or fewer, then its unit.
+// Switches to the bigger unit at 1000 (Wh -> kWh, g -> kg) so the line never overflows.
+void lcdPrintTotal(float value, const __FlashStringHelper *unit, const __FlashStringHelper *bigUnit) {
+  bool big = value >= 999.95;
+  if (big) value /= 1000.0;
+  uint8_t decimals = value < 99.995 ? 2 : (value < 999.95 ? 1 : 0);
+  lcd.print(value, decimals);
+  lcd.print(big ? bigUnit : unit);
+}
+
+// --- Alternating LCD Renderer (one screen per sensor + 3 HVAC screens) ---
+void updateLCD() {
+  lcd.clear();
+
+  if (screenIndex < NUM_SENSORS) {
+    // Sensor screen:  "TT-101 Fresh Air"
+    //                 "T:24.5°C 45%RH"    (LM35DZ shows temperature only)
+    uint8_t i = screenIndex;
+    lcdPrintLine(0, SENSORS[i].name);
+    lcd.setCursor(0, 1);
+    if (!sensorOk[i]) {
+      lcd.print(F("Sensor Error!"));
+    } else {
+      lcd.print(F("T:"));
+      lcd.print(sensorTempC[i], 1);
+      lcd.print((char)223);  // degree sign
+      lcd.print(F("C"));
+      if (SENSORS[i].type != LM35DZ_SENSOR) {
+        lcd.print(F(" "));
+        lcd.print(sensorHumRH[i], 0);
+        lcd.print(F("%RH"));
+      }
+    }
+    return;
+  }
+
+  switch (screenIndex - NUM_SENSORS) {
+    case 0:  // Ventilation:  "ACH: 100.0 /h"  /  "Fan:100% P:48.0W"
+      lcd.setCursor(0, 0);
+      lcd.print(F("ACH: "));
+      lcd.print(currentACH, 1);
+      lcd.print(F(" /h"));
+      lcd.setCursor(0, 1);
+      lcd.print(F("Fan:"));
+      lcd.print(currentFanPercent);
+      lcd.print(F("% P:"));
+      lcd.print(currentWatts, currentWatts < 99.95 ? 1 : 0);
+      lcd.print(F("W"));
+      break;
+
+    case 1:  // Energy:  "Saving now:27%"  /  "Saved: 12.34Wh"
+      lcd.setCursor(0, 0);
+      lcd.print(F("Saving now:"));
+      lcd.print(savingPercent, 0);
+      lcd.print(F("%"));
+      lcd.setCursor(0, 1);
+      lcd.print(F("Saved: "));
+      lcdPrintTotal(energySavedWh, F("Wh"), F("kWh"));
+      break;
+
+    case 2:  // Carbon footprint:  "CO2 emit:12.34g"  /  "CO2 save:5.67g"
+      lcd.setCursor(0, 0);
+      lcd.print(F("CO2 emit:"));
+      lcdPrintTotal(co2FootprintGrams, F("g"), F("kg"));
+      lcd.setCursor(0, 1);
+      lcd.print(F("CO2 save:"));
+      lcdPrintTotal(co2SavedGrams, F("g"), F("kg"));
+      break;
+  }
+}
+
+// --- Serial Monitor Telemetry (same names as the LCD) ---
+void printTelemetry() {
+  for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+    Serial.print(SENSORS[i].name);
+    Serial.print(F(": "));
+    if (!sensorOk[i]) {
+      Serial.print(F("Err"));
+    } else {
+      Serial.print(sensorTempC[i], 1);
+      Serial.print(F("C"));
+      if (SENSORS[i].type != LM35DZ_SENSOR) {
+        Serial.print(F(" "));
+        Serial.print(sensorHumRH[i], 0);
+        Serial.print(F("%RH"));
+      }
+    }
+    Serial.print(F(" | "));
+  }
+  Serial.print(F("Fan:"));
+  Serial.print(currentFanPercent);
+  Serial.print(F("% | ACH:"));
+  Serial.print(currentACH, 1);
+  Serial.print(F(" | P:"));
+  Serial.print(currentWatts, 1);
+  Serial.print(F("W | Saving:"));
+  Serial.print(savingPercent, 0);
+  Serial.print(F("% ("));
+  Serial.print(energySavedWh, 2);
+  Serial.print(F("Wh) | CO2 emit:"));
+  Serial.print(co2FootprintGrams, 2);
+  Serial.print(F("g save:"));
+  Serial.print(co2SavedGrams, 2);
+  Serial.println(F("g"));
+}
+
+// --- Print the User Inputs (at start-up and on the 'i' command) ---
+void printUserInputs() {
+  Serial.println(F("=== VX-HVAC1 user inputs ==="));
+  for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+    const SensorConfig &s = SENSORS[i];
+    Serial.print(F("Sensor "));
+    Serial.print(i + 1);
+    Serial.print(F(": "));
+    Serial.print(s.name);
+    Serial.print(F(" | pin "));
+    if (s.pin >= A0) {
+      Serial.print(F("A"));
+      Serial.print(s.pin - A0);
+    } else {
+      Serial.print(s.pin);
+    }
+    Serial.print(F(" | "));
+    if (s.type == LM35DZ_SENSOR)     Serial.print(F("LM35DZ"));
+    else if (s.type == DHT22_SENSOR) Serial.print(F("DHT22"));
+    else                             Serial.print(F("DHT11"));
+    Serial.print(F(" | offset "));
+    Serial.print(s.offsetC, 1);
+    Serial.println(F(" C"));
+  }
+  Serial.print(F("LM35 ADC reference: "));
+  Serial.print(LM35_ADC_REF_VOLTS, 2);
+  Serial.println(F(" V"));
+  Serial.print(F("Max airflow: "));
+  Serial.print(MAX_AIRFLOW_M3_MIN, 2);
+  Serial.print(F(" m3/min | Room volume: "));
+  Serial.print(ROOM_VOLUME_M3, 2);
+  Serial.println(F(" m3"));
+  Serial.print(F("Max fan power: "));
+  Serial.print(MAX_POWER_WATTS, 1);
+  Serial.print(F(" W | Grid CO2: "));
+  Serial.print(GRID_CO2_G_PER_KWH, 0);
+  Serial.println(F(" g/kWh"));
+  Serial.println(F("Commands: 0-9 = fans 0-90 %, f = 100 %, i = show these inputs"));
+}
+
+// --- Fan Speed Command From the Serial Monitor ---
+void applyFanCommand(uint8_t pct) {
+  updateHVACMetrics(millis());  // accumulate energy at the old speed first
+  setAllFansPercent(pct);
+  updateHVACMetrics(millis());
+  updateLCD();
+  Serial.print(F("All fan groups set to "));
+  Serial.print(pct);
+  Serial.println(F("%"));
+}
+
+void setup() {
+  Serial.begin(115200);
+
+  for (uint8_t i = 0; i < NUM_GROUPS; i++) {
+    pinMode(FAN_PWM_PINS[i], OUTPUT);
+  }
+  setAllFansPercent(100);
+
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print(F("VX-HVAC1 Online"));
+  lcd.setCursor(0, 1);
+  lcd.print(F("Fans: 100% Safe"));
+
+  printUserInputs();
+  delay(2000);
+
+  for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+    readSensor(i);
+  }
+
+  lastMetricTime = millis();
+  updateHVACMetrics(lastMetricTime);
+  updateLCD();
+  lastSwitchTime = lastMetricTime;
+}
+
+void loop() {
+  // Non-blocking Serial commands: '0'-'9' = 0 %-90 %, 'f' = 100 %, 'i' = user inputs
+  if (Serial.available() > 0) {
+    char cmd = Serial.read();
+    if (cmd >= '0' && cmd <= '9') {
+      applyFanCommand((cmd - '0') * 10);
+    } else if (cmd == 'f' || cmd == 'F') {
+      applyFanCommand(100);
+    } else if (cmd == 'i' || cmd == 'I') {
+      printUserInputs();
+    }
+  }
+
+  // Next LCD screen every DISPLAY_INTERVAL_MS
+  unsigned long now = millis();
+  if (now - lastSwitchTime >= DISPLAY_INTERVAL_MS) {
+    lastSwitchTime = now;
+    screenIndex = (screenIndex + 1) % NUM_SCREENS;
+
+    // LM35DZ: a quick analog read, so refresh both every time.
+    // DHT: slow and needs 1-2 s between reads, so read it just before its own screen.
+    for (uint8_t i = 0; i < NUM_SENSORS; i++) {
+      if (SENSORS[i].type == LM35DZ_SENSOR || i == screenIndex) {
+        readSensor(i);
+      }
+    }
+
+    updateHVACMetrics(now);
+    updateLCD();
+    printTelemetry();
+  }
+}
