@@ -53,7 +53,13 @@ const SensorConfig SENSORS[] = {
 const float   LM35_ADC_REF_VOLTS = 5.00;   // measure the board's 5V pin with a multimeter and type it here
 const uint8_t LM35_SAMPLES       = 32;     // readings averaged per update (smooths ADC noise)
 const float   LM35_MIN_VALID_C   = 2.0;    // the basic LM35 circuit is specified from +2 degC
-const float   LM35_MAX_VALID_C   = 100.0;  // LM35DZ range is 0 to 100 degC; outside = "Sensor Error!"
+const float   LM35_MAX_VALID_C   = 100.0;  // LM35DZ range is 0 to 100 degC; outside = a bad read
+const unsigned int LM35_SAMPLE_GAP_US = 500; // spreads the 32 readings over ~20 ms to average out fan PWM noise
+
+// ---- 2b. Bad-read filter (all sensors) ----
+// One bad read keeps the last good value on the HMI; this many bad reads in a row
+// show "Sensor Error!". Set to 1 to show every single bad read.
+const uint8_t READ_FAILS_BEFORE_ERROR = 3;
 
 // ---- 3. Room / HVAC calibration (edit to match your enclosure / room) ----
 // Theoretical design airflow, sized for a Grade B room (about 40-60 air changes per hour):
@@ -99,9 +105,13 @@ float co2FootprintGrams   = 0.0;
 float co2SavedGrams       = 0.0;
 
 // --- Sensor Readings ---
-float sensorTempC[NUM_SENSORS];
-float sensorHumRH[NUM_SENSORS];  // DHT sensors only
-bool  sensorOk[NUM_SENSORS];
+float   sensorTempC[NUM_SENSORS];
+float   sensorHumRH[NUM_SENSORS];       // DHT sensors only
+float   sensorMilliVolts[NUM_SENSORS];  // LM35DZ only: voltage of the latest read
+bool    sensorOk[NUM_SENSORS];          // a value is shown on the HMI
+bool    sensorLastReadOk[NUM_SENSORS];  // the latest read itself was good
+bool    sensorHasValue[NUM_SENSORS];    // at least one good read since start-up
+uint8_t sensorFailCount[NUM_SENSORS];   // bad reads in a row
 
 // --- Non-Blocking Screen Rotation ---
 unsigned long lastSwitchTime = 0;
@@ -164,14 +174,15 @@ bool readDHTSensor(uint8_t pin, bool isTrueDHT22, float &tempC, float &humidity)
 }
 
 // --- LM35DZ Reader: 10 mV per degC, averaged over LM35_SAMPLES readings ---
-bool readLM35(uint8_t pin, float &tempC) {
+bool readLM35(uint8_t pin, float &tempC, float &milliVolts) {
   analogRead(pin);  // discard the first reading after the ADC switches channel
   uint32_t sum = 0;
   for (uint8_t n = 0; n < LM35_SAMPLES; n++) {
     sum += analogRead(pin);
+    delayMicroseconds(LM35_SAMPLE_GAP_US);
   }
-  float volts = (sum / (float)LM35_SAMPLES) * LM35_ADC_REF_VOLTS / 1024.0;
-  tempC = volts * 100.0;
+  milliVolts = (sum / (float)LM35_SAMPLES) * LM35_ADC_REF_VOLTS * 1000.0 / 1024.0;
+  tempC = milliVolts / 10.0;
   return tempC >= LM35_MIN_VALID_C && tempC <= LM35_MAX_VALID_C;
 }
 
@@ -181,15 +192,21 @@ void readSensor(uint8_t i) {
   float t = 0, h = 0;
   bool ok;
   if (s.type == LM35DZ_SENSOR) {
-    ok = readLM35(s.pin, t);
+    ok = readLM35(s.pin, t, sensorMilliVolts[i]);
   } else {
     ok = readDHTSensor(s.pin, s.type == DHT22_SENSOR, t, h);
   }
-  sensorOk[i] = ok;
+  sensorLastReadOk[i] = ok;
   if (ok) {
     sensorTempC[i] = t + s.offsetC;
     sensorHumRH[i] = h;
+    sensorHasValue[i] = true;
+    sensorFailCount[i] = 0;
+  } else if (sensorFailCount[i] < 255) {
+    sensorFailCount[i]++;
   }
+  // Keep showing the last good value until READ_FAILS_BEFORE_ERROR bad reads in a row
+  sensorOk[i] = sensorHasValue[i] && sensorFailCount[i] < READ_FAILS_BEFORE_ERROR;
 }
 
 // --- Safe Fan Speed Control (0% to 100%) ---
@@ -290,7 +307,13 @@ void updateLCD() {
     lcdPrintLine(0, SENSORS[i].name);
     lcd.setCursor(0, 1);
     if (!sensorOk[i]) {
-      lcd.print(F("Sensor Error!"));
+      if (SENSORS[i].type == LM35DZ_SENSOR) {
+        lcd.print(F("Error "));       // shows the voltage A2/A3 really sees
+        lcd.print(sensorMilliVolts[i], 0);
+        lcd.print(F("mV"));
+      } else {
+        lcd.print(F("Sensor Error!"));
+      }
     } else {
       lcd.print(F("T:"));
       lcd.print(sensorTempC[i], 1);
@@ -356,6 +379,16 @@ void printTelemetry() {
         Serial.print(sensorHumRH[i], 0);
         Serial.print(F("%RH"));
       }
+    }
+    if (SENSORS[i].type == LM35DZ_SENSOR) {
+      Serial.print(F(" ("));
+      Serial.print(sensorMilliVolts[i], 0);
+      Serial.print(F("mV)"));
+    }
+    if (!sensorLastReadOk[i]) {
+      Serial.print(F(" [bad read "));
+      Serial.print(sensorFailCount[i]);
+      Serial.print(F("]"));
     }
     Serial.print(F(" | "));
   }
