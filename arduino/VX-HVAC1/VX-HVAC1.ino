@@ -56,7 +56,9 @@ const float   LM35_MIN_VALID_C   = 2.0;    // the basic LM35 circuit is specifie
 const float   LM35_MAX_VALID_C   = 100.0;  // LM35DZ range is 0 to 100 degC; outside = "Sensor Error!"
 
 // ---- 3. Room / HVAC calibration (edit to match your enclosure / room) ----
-const float MAX_AIRFLOW_M3_MIN = 2.5;    // total airflow at 100 % fan speed (m3/min)
+// Theoretical design airflow, sized for a Grade B room (about 40-60 air changes per hour):
+// 60 ACH x 0.5 m3 / 60 min = 0.5 m3/min at 100 % fan speed. ACH stays Grade B down to 67 % fans.
+const float MAX_AIRFLOW_M3_MIN = 0.5;    // design airflow at 100 % fan speed (m3/min) = 30 m3/h
 const float ROOM_VOLUME_M3     = 0.5;    // room volume: 1 m x 1 m x 0.5 m = 0.5 m3
 const float MAX_POWER_WATTS    = 48.0;   // rated power of all 5 fan groups at 100 % (W)
 const float GRID_CO2_G_PER_KWH = 450.0;  // grid emission factor (g CO2 per kWh)
