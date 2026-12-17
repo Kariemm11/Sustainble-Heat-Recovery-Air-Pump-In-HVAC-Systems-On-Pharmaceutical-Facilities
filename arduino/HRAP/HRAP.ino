@@ -13,9 +13,8 @@
     (75 ohm in series with 1 uF, from Vout to GND).
 
   Heat recovery (Cu plate core, epsilon-NTU):
-    design mode (default): dT = effectiveness x (T exhaust - T outdoor), from the design values
-    measured mode:         dT = T AFTER RECOVERY UNIT - T FRESH AIR ZONE (the two LM35DZ)
-    Q = air density x airflow x cp x |dT|
+    dT = effectiveness x (T exhaust - T outdoor),  Q = air density x airflow x cp x |dT|
+    T outdoor = the FRESH AIR ZONE reading (default); effectiveness and T exhaust = design values
 
   Serial Monitor (115200 baud) commands:
     0 ... 9   all fans 0 % ... 90 %
@@ -28,6 +27,9 @@
 
 // Sensor kinds the sketch can read (used in the sensor table below)
 enum SensorType : uint8_t { DHT11_SENSOR, DHT22_SENSOR, LM35DZ_SENSOR };
+
+// Ways to work out the heat recovery (used in user inputs 3b)
+enum HrMode : uint8_t { HR_OUTDOOR_FROM_FRESH_AIR, HR_DESIGN_OUTDOOR, HR_BOTH_MEASURED };
 
 struct SensorConfig {
   const char *name;   // label on the LCD and in the Serial Monitor
@@ -83,9 +85,12 @@ const float GRID_CO2_G_PER_KWH = 450.0;  // grid emission factor (g CO2 per kWh)
 const float GRADE_B_MIN_ACH    = 40.0;   // below this ACH the HMI shows "LOW!" (Grade B warning)
 
 // ---- 3b. Heat recovery (fresh air through the Cu plate core) ----
-// true  = theoretical: design values below (does not need the LM35DZ sensors)
-// false = measured: FRESH AIR ZONE and AFTER RECOVERY UNIT temperatures
-const bool  HR_USE_DESIGN_VALUES = true;
+// HR_OUTDOOR_FROM_FRESH_AIR : T outdoor = FRESH AIR ZONE reading; effectiveness and exhaust = design (default)
+//                             summer / winter is automatic: fresh air above the exhaust = pre-cooling
+// HR_DESIGN_OUTDOOR         : T outdoor = design value below (no sensors needed)
+// HR_BOTH_MEASURED          : dT = AFTER RECOVERY UNIT - FRESH AIR ZONE (both LM35DZ readings)
+const HrMode HR_MODE = HR_OUTDOOR_FROM_FRESH_AIR;
+// Used by HR_DESIGN_OUTDOOR, and as the fallback while FRESH AIR ZONE shows an error (marked * on the LCD)
 const bool  HR_SEASON_SUMMER     = true;    // true = summer (pre-cooling), false = winter (pre-heating)
 // Design values from the project's engineering calculation (Cu crossflow plate core):
 const float HR_EFFECTIVENESS          = 0.60;   // Cu core effectiveness (epsilon)
@@ -95,10 +100,10 @@ const float HR_DESIGN_OUTDOOR_WINTER_C = -2.0;  // winter design fresh air
 // What the recovered heat replaces, for the CO2 saved:
 const float HR_PLANT_COP_WINTER = 1.0;   // electric pre-heater (COP 1)
 const float HR_PLANT_COP_SUMMER = 3.0;   // cooling coil of a typical air-cooled unit (EER about 3)
-// Measured mode only: rows of the SENSORS table above (first row = 0)
-const uint8_t HR_IN_SENSOR  = 0;         // FRESH AIR ZONE: fresh air before the core
-const uint8_t HR_OUT_SENSOR = 1;         // AFTER RECOVERY UNIT: fresh air after it
-const float HR_MIN_DELTA_C  = 0.5;       // smaller measured differences count as no recovery
+// Rows of the SENSORS table above (first row = 0). Change these if you re-order the rows.
+const uint8_t HR_IN_SENSOR  = 0;         // FRESH AIR ZONE: fresh (outdoor) air before the core
+const uint8_t HR_OUT_SENSOR = 1;         // AFTER RECOVERY UNIT: fresh air after it (HR_BOTH_MEASURED only)
+const float HR_MIN_DELTA_C  = 0.5;       // smaller temperature changes count as no recovery
 // Air properties
 const float AIR_DENSITY_KG_M3 = 1.2;     // air density (kg/m3)
 const float AIR_CP_J_KGK      = 1005.0;  // specific heat of air (J/kg.K)
@@ -145,6 +150,8 @@ float hrDeltaC            = 0.0;    // T after recovery unit - T fresh air (+ = 
 float hrWatts             = 0.0;    // heat recovered now (W)
 float hrRecoveredWh       = 0.0;    // heat recovered since start-up (Wh)
 float hrCo2SavedGrams     = 0.0;    // CO2 avoided by the recovered heat (g)
+float hrOutdoorC          = 0.0;    // outdoor temperature used for the recovery
+bool  hrUsingFallback     = false;  // FRESH AIR ZONE has an error, so the design outdoor is used
 
 // --- Sensor Readings ---
 float   sensorTempC[NUM_SENSORS];
@@ -313,18 +320,27 @@ void updateHVACMetrics(unsigned long now) {
   float capacityWperK = AIR_DENSITY_KG_M3 * (currentAirflow / 60.0) * AIR_CP_J_KGK;  // m3/min -> W/K
   hrDeltaC = 0.0;
   hrWatts = 0.0;
-  if (HR_USE_DESIGN_VALUES) {
-    // epsilon-NTU with balanced flows: T after core = T outdoor + epsilon x (T exhaust - T outdoor)
-    float tOutdoor = HR_SEASON_SUMMER ? HR_DESIGN_OUTDOOR_SUMMER_C : HR_DESIGN_OUTDOOR_WINTER_C;
-    hrValid = true;
-    hrDeltaC = HR_EFFECTIVENESS * (HR_DESIGN_EXHAUST_C - tOutdoor);  // + pre-heating, - pre-cooling
-    hrWatts = capacityWperK * fabs(hrDeltaC);
-  } else {
+  hrUsingFallback = false;
+  if (HR_MODE == HR_BOTH_MEASURED) {
     hrValid = sensorOk[HR_IN_SENSOR] && sensorOk[HR_OUT_SENSOR];
     if (hrValid) {
+      hrOutdoorC = sensorTempC[HR_IN_SENSOR];
       hrDeltaC = sensorTempC[HR_OUT_SENSOR] - sensorTempC[HR_IN_SENSOR];
-      if (fabs(hrDeltaC) >= HR_MIN_DELTA_C) hrWatts = capacityWperK * fabs(hrDeltaC);
     }
+  } else {
+    // Outdoor temperature: the FRESH AIR ZONE reading, or the design value
+    if (HR_MODE == HR_OUTDOOR_FROM_FRESH_AIR && sensorOk[HR_IN_SENSOR]) {
+      hrOutdoorC = sensorTempC[HR_IN_SENSOR];
+    } else {
+      hrOutdoorC = HR_SEASON_SUMMER ? HR_DESIGN_OUTDOOR_SUMMER_C : HR_DESIGN_OUTDOOR_WINTER_C;
+      hrUsingFallback = (HR_MODE == HR_OUTDOOR_FROM_FRESH_AIR);
+    }
+    // epsilon-NTU with balanced flows: T after core = T outdoor + epsilon x (T exhaust - T outdoor)
+    hrValid = true;
+    hrDeltaC = HR_EFFECTIVENESS * (HR_DESIGN_EXHAUST_C - hrOutdoorC);  // + pre-heating, - pre-cooling
+  }
+  if (hrValid && fabs(hrDeltaC) >= HR_MIN_DELTA_C) {
+    hrWatts = capacityWperK * fabs(hrDeltaC);
   }
   float hrWh = hrWatts * elapsedHours;
   hrRecoveredWh += hrWh;
@@ -450,6 +466,10 @@ void updateLCD() {
       else if (hrWatts == 0.0) lcd.print(F("HR: NO RECOVERY"));
       else if (hrDeltaC > 0)   lcd.print(F("HR: PRE-HEATING"));
       else                     lcd.print(F("HR: PRE-COOLING"));
+      if (hrUsingFallback) {
+        lcd.setCursor(LCD_COLS - 1, 0);
+        lcd.print(F("*"));  // * = FRESH AIR ZONE error, design outdoor temperature used
+      }
       lcd.setCursor(0, 1);
       if (hrValid) {
         lcd.print(F("dT:"));
@@ -518,10 +538,19 @@ void printTelemetry() {
   Serial.print(co2FootprintGrams, 2);
   Serial.print(F("g save:"));
   Serial.print(co2SavedGrams, 2);
-  Serial.print(HR_USE_DESIGN_VALUES ? F("g | HR (design):") : F("g | HR (measured):"));
+  Serial.print(F("g | HR:"));
   if (!hrValid) {
-    Serial.print(F("sensor error"));
+    Serial.print(F(" sensor error"));
   } else {
+    Serial.print(F(" outdoor "));
+    Serial.print(hrOutdoorC, 1);
+    if (HR_MODE == HR_DESIGN_OUTDOOR || hrUsingFallback) {
+      Serial.print(F("C (design"));
+      if (hrUsingFallback) Serial.print(F(", FRESH AIR ZONE error"));
+      Serial.print(F(")"));
+    } else {
+      Serial.print(F("C (FRESH AIR ZONE)"));
+    }
     Serial.print(F(" dT:"));
     if (hrDeltaC >= 0) Serial.print(F("+"));
     Serial.print(hrDeltaC, 1);
@@ -576,13 +605,19 @@ void printUserInputs() {
   Serial.print(GRID_CO2_G_PER_KWH, 0);
   Serial.println(F(" g/kWh"));
   Serial.print(F("Heat recovery: "));
-  if (HR_USE_DESIGN_VALUES) {
-    Serial.print(F("design values, "));
+  if (HR_MODE != HR_BOTH_MEASURED) {
+    if (HR_MODE == HR_OUTDOOR_FROM_FRESH_AIR) {
+      Serial.print(F("outdoor = "));
+      Serial.print(SENSORS[HR_IN_SENSOR].name);
+      Serial.print(F(" (if error: "));
+    } else {
+      Serial.print(F("outdoor = design ("));
+    }
     Serial.print(HR_SEASON_SUMMER ? F("summer ") : F("winter "));
     Serial.print(HR_SEASON_SUMMER ? HR_DESIGN_OUTDOOR_SUMMER_C : HR_DESIGN_OUTDOOR_WINTER_C, 1);
-    Serial.print(F(" C outdoor, "));
+    Serial.print(F(" C), exhaust "));
     Serial.print(HR_DESIGN_EXHAUST_C, 1);
-    Serial.print(F(" C exhaust, effectiveness "));
+    Serial.print(F(" C, effectiveness "));
     Serial.print(HR_EFFECTIVENESS, 2);
   } else {
     Serial.print(F("measured, "));
