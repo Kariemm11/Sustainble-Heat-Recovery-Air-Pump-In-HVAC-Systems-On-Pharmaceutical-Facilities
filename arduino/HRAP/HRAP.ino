@@ -20,7 +20,6 @@
     0 ... 9   all fans 0 % ... 90 %
     f         all fans 100 %
     i         print the user inputs
-    p         Peltier on / off (simulated process only)
 */
 
 #include <Wire.h>
@@ -43,40 +42,6 @@ struct SensorConfig {
 //                              USER INPUTS
 //          Everything you normally change is in this block.
 // =====================================================================
-
-// ---- 0. Simulated process (while a sensor is broken) ----
-// true  = the HMI and Serial Monitor show a simulated summer process instead of the sensors
-//         (marked * on the sensor screens); fans, ACH, energy, CO2 and heat recovery are
-//         worked out from it as usual. Type p in the Serial Monitor to switch the Peltier.
-// false = real sensors
-const bool SIMULATE_SENSORS = true;
-// The process:
-//   start-up       Peltier off: the room is warm, the air after the AHU is as warm as after the core
-//   Peltier on     the air after the AHU cools and reaches its set range after SIM_PELTIER_COOL_S
-//   then           the room follows the supply air slowly, and so does the air after the core
-// FRESH AIR ZONE: summer outdoor air, the warmest
-const float SIM_FRESH_MIN_C = 34.0;
-const float SIM_FRESH_MAX_C = 36.0;
-// AFTER RECOVERY UNIT is calculated: T fresh - HR_EFFECTIVENESS x (T fresh - T room)
-// AFTER AHU: the Peltier cooler in the AHU
-const unsigned long SIM_PELTIER_ON_AT_S = 30;  // the Peltier switches on this long after start-up (s)
-const unsigned long SIM_PELTIER_COOL_S  = 60;  // time for the air after the AHU to reach the set range (s)
-const float SIM_AHU_MIN_C   = 20.0;            // air after the AHU with the Peltier running (room inlet)
-const float SIM_AHU_MAX_C   = 21.0;
-const float SIM_FAN_HEAT_C  = 0.5;             // the fans warm the air a little (Peltier off)
-// THE VIAL FILLING ROOM
-const float SIM_ROOM_START_C        = 25.0;    // room temperature at start-up
-const float SIM_ROOM_ABOVE_SUPPLY_C = 1.0;     // the room settles this much above the supply air
-const unsigned long SIM_ROOM_LAG_S  = 60;      // how slowly the room follows the supply air (s)
-// Humidity (DHT11 rows) and the size of the small random changes
-const float SIM_AHU_RH   = 52.0;               // %RH after the AHU
-const float SIM_ROOM_RH  = 45.0;               // %RH in the room
-const float SIM_RH_SPAN  = 3.0;                // humidity stays within +- this
-const float SIM_STEP_C   = 0.3;                // biggest random change per update (degC)
-const float SIM_STEP_RH  = 1.0;                // biggest random change per update (%RH)
-// Rows of the SENSORS table (first row = 0); fresh air and after recovery are HR_IN_SENSOR / HR_OUT_SENSOR
-const uint8_t SIM_AHU_SENSOR  = 2;             // AFTER AHU
-const uint8_t SIM_ROOM_SENSOR = 3;             // THE VIAL FILLING ROOM
 
 // ---- 1. Sensors and their names on the HMI ----
 // Each row gets its own LCD screen, shown in the order of the rows.
@@ -164,14 +129,11 @@ const unsigned long NAME_SCROLL_STEP_MS = 350;   // scroll speed for names longe
 // =====================================================================
 
 const uint8_t NUM_SENSORS = sizeof(SENSORS) / sizeof(SENSORS[0]);
-// one per sensor, then ventilation, energy, CO2, 2 x heat recovery (+ the Peltier when simulating)
-const uint8_t NUM_SCREENS = NUM_SENSORS + 5 + (SIMULATE_SENSORS ? 1 : 0);
+const uint8_t NUM_SCREENS = NUM_SENSORS + 5;  // one per sensor, then ventilation, energy, CO2, 2 x heat recovery
 static_assert(HR_IN_SENSOR < NUM_SENSORS && HR_OUT_SENSOR < NUM_SENSORS,
               "HR_IN_SENSOR and HR_OUT_SENSOR must be rows of the SENSORS table");
 static_assert(LM35_SAMPLES >= 4 && LM35_SAMPLES <= 64, "LM35_SAMPLES must be 4 to 64");
 static_assert(READ_FAILS_BEFORE_ERROR >= 1, "READ_FAILS_BEFORE_ERROR must be 1 or more");
-static_assert(SIM_AHU_SENSOR < NUM_SENSORS && SIM_ROOM_SENSOR < NUM_SENSORS,
-              "SIM_AHU_SENSOR and SIM_ROOM_SENSOR must be rows of the SENSORS table");
 
 LiquidCrystal_I2C lcd(LCD_I2C_ADDRESS, LCD_COLS, LCD_ROWS);
 
@@ -201,17 +163,6 @@ bool    sensorOk[NUM_SENSORS];          // a value is shown on the HMI
 bool    sensorLastReadOk[NUM_SENSORS];  // the latest read itself was good
 bool    sensorHasValue[NUM_SENSORS];    // at least one good read since start-up
 uint8_t sensorFailCount[NUM_SENSORS];   // bad reads in a row
-
-// --- Simulated Process (SIMULATE_SENSORS) ---
-float simFreshC, simAfterRecoveryC, simAhuC, simRoomC;  // simulated temperatures (degC)
-float simAhuSetC;                    // where the Peltier holds the air, inside SIM_AHU_MIN_C..MAX_C
-float simAhuRH, simRoomRH;
-bool  simPeltierOn = false;
-bool  simPeltierAuto = true;         // still waiting for the automatic switch-on
-unsigned long simStartMs = 0;
-unsigned long simLastMs = 0;
-unsigned long simRampStartMs = 0;    // when the Peltier last switched
-float simRampFromC = 0.0;            // air after the AHU at that moment
 
 // --- Non-Blocking Screen Rotation ---
 unsigned long lastSwitchTime = 0;
@@ -303,115 +254,12 @@ bool readLM35(uint8_t pin, float &tempC, float &milliVolts) {
   return tempC >= LM35_MIN_VALID_C && tempC <= LM35_MAX_VALID_C;
 }
 
-// --- Simulated Process (SIMULATE_SENSORS) ---
-float simRandom(float size) {  // random number from -size to +size
-  return random(-1000, 1001) * size / 1000.0;
-}
-
-// Moves a value by a small random step and keeps it inside lo..hi
-float simWalk(float value, float step, float lo, float hi) {
-  value += simRandom(step);
-  if (value > hi) value = 2 * hi - value;  // bounce back from the edge
-  if (value < lo) value = 2 * lo - value;
-  if (value > hi) value = hi;
-  if (value < lo) value = lo;
-  return value;
-}
-
-float simAfterCore(float freshC, float roomC) {  // Cu core, epsilon-NTU
-  return freshC - HR_EFFECTIVENESS * (freshC - roomC);
-}
-
-void simSetPeltier(bool on, unsigned long now) {
-  if (on == simPeltierOn) return;
-  simPeltierOn = on;
-  simRampStartMs = now;
-  simRampFromC = simAhuC;
-  Serial.print(F("Peltier "));
-  Serial.print(on ? F("ON: the air after the AHU cools to ") : F("OFF: the air after the AHU warms up again in "));
-  if (on) {
-    Serial.print(SIM_AHU_MIN_C, 0);
-    Serial.print(F("-"));
-    Serial.print(SIM_AHU_MAX_C, 0);
-    Serial.print(F(" C in "));
-  }
-  Serial.print(SIM_PELTIER_COOL_S);
-  Serial.println(F(" s"));
-}
-
-void simStart(unsigned long now) {
-  randomSeed(micros() + analogRead(SENSORS[HR_IN_SENSOR].pin) * 31UL + analogRead(SENSORS[HR_OUT_SENSOR].pin));
-  simFreshC = SIM_FRESH_MIN_C + random(0, 1001) * (SIM_FRESH_MAX_C - SIM_FRESH_MIN_C) / 1000.0;
-  simRoomC = SIM_ROOM_START_C;
-  simAfterRecoveryC = simAfterCore(simFreshC, simRoomC);
-  simAhuC = simAfterRecoveryC + SIM_FAN_HEAT_C;
-  simAhuSetC = (SIM_AHU_MIN_C + SIM_AHU_MAX_C) / 2;
-  simAhuRH = SIM_AHU_RH;
-  simRoomRH = SIM_ROOM_RH;
-  simStartMs = now;
-  simLastMs = now;
-}
-
-// Moves the whole process forward to 'now'
-void simUpdate(unsigned long now) {
-  float dt = (now - simLastMs) / 1000.0;  // seconds since the last update
-  simLastMs = now;
-  if (simPeltierAuto && now - simStartMs >= SIM_PELTIER_ON_AT_S * 1000UL) {
-    simPeltierAuto = false;
-    simSetPeltier(true, now);
-  }
-
-  // Outdoor air and the Cu core
-  simFreshC = simWalk(simFreshC, SIM_STEP_C, SIM_FRESH_MIN_C, SIM_FRESH_MAX_C);
-  simAfterRecoveryC = simAfterCore(simFreshC, simRoomC) + simRandom(0.2);
-
-  // AHU: Peltier on = held in the set range, off = fresh air after the core plus fan heat.
-  // After each switch the air moves there in a straight line over SIM_PELTIER_COOL_S.
-  simAhuSetC = simWalk(simAhuSetC, SIM_STEP_C / 2, SIM_AHU_MIN_C, SIM_AHU_MAX_C);
-  float target = simPeltierOn ? simAhuSetC : simAfterRecoveryC + SIM_FAN_HEAT_C;
-  float done = (now - simRampStartMs) / (SIM_PELTIER_COOL_S * 1000.0);
-  if (simRampStartMs == 0 || done >= 1.0) {
-    simAhuC = target;
-  } else {
-    simAhuC = simRampFromC + (target - simRampFromC) * done;
-  }
-
-  // Room: follows the supply air slowly, a little warmer from its own heat gains
-  float roomTarget = simAhuC + SIM_ROOM_ABOVE_SUPPLY_C;
-  float k = dt / SIM_ROOM_LAG_S;
-  if (k > 1.0) k = 1.0;
-  simRoomC += (roomTarget - simRoomC) * k + simRandom(0.05);
-
-  simAhuRH = simWalk(simAhuRH, SIM_STEP_RH, SIM_AHU_RH - SIM_RH_SPAN, SIM_AHU_RH + SIM_RH_SPAN);
-  simRoomRH = simWalk(simRoomRH, SIM_STEP_RH, SIM_ROOM_RH - SIM_RH_SPAN, SIM_ROOM_RH + SIM_RH_SPAN);
-}
-
-// Seconds until the air after the AHU reaches where the Peltier is taking it (0 = there)
-unsigned long simPeltierSecondsLeft(unsigned long now) {
-  if (simRampStartMs == 0) return 0;
-  unsigned long gone = (now - simRampStartMs) / 1000UL;
-  return gone >= SIM_PELTIER_COOL_S ? 0 : SIM_PELTIER_COOL_S - gone;
-}
-
-bool simulateSensor(uint8_t i, float &tempC, float &humidity) {
-  humidity = 0;
-  if (i == HR_IN_SENSOR)         tempC = simFreshC;
-  else if (i == HR_OUT_SENSOR)   tempC = simAfterRecoveryC;
-  else if (i == SIM_AHU_SENSOR)  { tempC = simAhuC;  humidity = simAhuRH; }
-  else if (i == SIM_ROOM_SENSOR) { tempC = simRoomC; humidity = simRoomRH; }
-  else                           tempC = simRoomC;
-  return true;
-}
-
 // --- Read One Sensor From the Table ---
 void readSensor(uint8_t i) {
   const SensorConfig &s = SENSORS[i];
   float t = 0, h = 0;
   bool ok;
-  if (SIMULATE_SENSORS) {
-    ok = simulateSensor(i, t, h);
-    sensorMilliVolts[i] = LM35_ZERO_MV + t * LM35_MV_PER_C;  // the voltage a real LM35 would give
-  } else if (s.type == LM35DZ_SENSOR) {
+  if (s.type == LM35DZ_SENSOR) {
     ok = readLM35(s.pin, t, sensorMilliVolts[i]);
   } else {
     ok = readDHTSensor(s.pin, s.type == DHT22_SENSOR, t, h);
@@ -577,10 +425,6 @@ void updateLCD() {
         lcd.print(F("%RH"));
       }
     }
-    if (SIMULATE_SENSORS) {
-      lcd.setCursor(LCD_COLS - 1, 1);
-      lcd.print(F("*"));  // * = simulated reading
-    }
     return;
   }
 
@@ -650,48 +494,11 @@ void updateLCD() {
       lcd.print(F("HR CO2:"));
       lcdPrintTotal(hrCo2SavedGrams, F("g"), F("kg"));
       break;
-
-    case 5: {  // Simulated AHU Peltier:  "AHU PELTIER: ON"  /  "Cooling: 42 s" or "Air at 20.6°C"
-      unsigned long now = millis();
-      unsigned long left = simPeltierSecondsLeft(now);
-      lcd.setCursor(0, 0);
-      lcd.print(simPeltierOn ? F("AHU PELTIER: ON") : F("AHU PELTIER: OFF"));
-      lcd.setCursor(0, 1);
-      if (simPeltierOn && left > 0) {
-        lcd.print(F("Cooling: "));
-        lcd.print(left);
-        lcd.print(F(" s"));
-      } else if (simPeltierOn) {
-        lcd.print(F("Air at "));
-        lcd.print(simAhuC, 1);
-        lcd.print((char)223);  // degree sign
-        lcd.print(F("C"));
-      } else if (simPeltierAuto) {
-        unsigned long gone = (now - simStartMs) / 1000UL;
-        lcd.print(F("Starts in "));
-        lcd.print(gone >= SIM_PELTIER_ON_AT_S ? 0 : SIM_PELTIER_ON_AT_S - gone);
-        lcd.print(F(" s"));
-      } else {
-        lcd.print(F("Off (p = on)"));
-      }
-      break;
-    }
   }
 }
 
 // --- Serial Monitor Telemetry (same names as the LCD) ---
 void printTelemetry() {
-  if (SIMULATE_SENSORS) {
-    Serial.print(F("SIMULATED | Peltier "));
-    Serial.print(simPeltierOn ? F("ON") : F("OFF"));
-    unsigned long left = simPeltierSecondsLeft(millis());
-    if (left > 0) {
-      Serial.print(simPeltierOn ? F(" cooling, ") : F(" warming, "));
-      Serial.print(left);
-      Serial.print(F(" s left"));
-    }
-    Serial.print(F(" | "));
-  }
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     Serial.print(SENSORS[i].name);
     Serial.print(F(": "));
@@ -763,13 +570,6 @@ void printTelemetry() {
 // --- Print the User Inputs (at start-up and on the 'i' command) ---
 void printUserInputs() {
   Serial.println(F("=== HRAP user inputs ==="));
-  if (SIMULATE_SENSORS) {
-    Serial.print(F("SIMULATED PROCESS (SIMULATE_SENSORS = true), marked * on the LCD: Peltier on at "));
-    Serial.print(SIM_PELTIER_ON_AT_S);
-    Serial.print(F(" s, air after the AHU cools in "));
-    Serial.print(SIM_PELTIER_COOL_S);
-    Serial.println(F(" s; p = Peltier on / off"));
-  }
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     const SensorConfig &s = SENSORS[i];
     Serial.print(F("Sensor "));
@@ -831,7 +631,7 @@ void printUserInputs() {
   Serial.print(HR_PLANT_COP_WINTER, 1);
   Serial.print(F(" / summer "));
   Serial.println(HR_PLANT_COP_SUMMER, 1);
-  Serial.println(F("Commands: 0-9 = fans 0-90 %, f = 100 %, i = show these inputs, p = Peltier (simulation)"));
+  Serial.println(F("Commands: 0-9 = fans 0-90 %, f = 100 %, i = show these inputs"));
 }
 
 // --- Fan Speed Command From the Serial Monitor ---
@@ -875,10 +675,6 @@ void setup() {
   printUserInputs();
   delay(2000);
 
-  if (SIMULATE_SENSORS) {
-    simStart(millis());
-    simUpdate(millis());
-  }
   for (uint8_t i = 0; i < NUM_SENSORS; i++) {
     readSensor(i);
   }
@@ -890,7 +686,7 @@ void setup() {
 }
 
 void loop() {
-  // Non-blocking Serial commands: '0'-'9' = 0 %-90 %, 'f' = 100 %, 'i' = user inputs, 'p' = Peltier
+  // Non-blocking Serial commands: '0'-'9' = 0 %-90 %, 'f' = 100 %, 'i' = user inputs
   if (Serial.available() > 0) {
     char cmd = Serial.read();
     if (cmd >= '0' && cmd <= '9') {
@@ -899,10 +695,6 @@ void loop() {
       applyFanCommand(100);
     } else if (cmd == 'i' || cmd == 'I') {
       printUserInputs();
-    } else if ((cmd == 'p' || cmd == 'P') && SIMULATE_SENSORS) {
-      simPeltierAuto = false;
-      simUpdate(millis());
-      simSetPeltier(!simPeltierOn, millis());
     }
   }
 
@@ -911,7 +703,6 @@ void loop() {
   if (now - lastSwitchTime >= DISPLAY_INTERVAL_MS) {
     lastSwitchTime = now;
     screenIndex = (screenIndex + 1) % NUM_SCREENS;
-    if (SIMULATE_SENSORS) simUpdate(now);
 
     // LM35DZ: a quick analog read, so refresh both every time.
     // DHT: slow and needs 1-2 s between reads, so read it just before its own screen.
