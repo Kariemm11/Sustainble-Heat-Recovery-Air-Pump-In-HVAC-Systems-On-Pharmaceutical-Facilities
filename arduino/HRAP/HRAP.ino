@@ -12,7 +12,10 @@
     Keep the leads short. For long leads, add the R-C damper from the LM35 datasheet
     (75 ohm in series with 1 uF, from Vout to GND).
 
-  Heat recovery: Q = air density x airflow x cp x (T AFTER RECOVERY UNIT - T FRESH AIR ZONE)
+  Heat recovery (Cu plate core, epsilon-NTU):
+    design mode (default): dT = effectiveness x (T exhaust - T outdoor), from the design values
+    measured mode:         dT = T AFTER RECOVERY UNIT - T FRESH AIR ZONE (the two LM35DZ)
+    Q = air density x airflow x cp x |dT|
 
   Serial Monitor (115200 baud) commands:
     0 ... 9   all fans 0 % ... 90 %
@@ -79,14 +82,26 @@ const float MAX_POWER_WATTS    = 48.0;   // rated power of all 5 fan groups at 1
 const float GRID_CO2_G_PER_KWH = 450.0;  // grid emission factor (g CO2 per kWh)
 const float GRADE_B_MIN_ACH    = 40.0;   // below this ACH the HMI shows "LOW!" (Grade B warning)
 
-// ---- 3b. Heat recovery (fresh air through the recovery unit) ----
-// Rows of the SENSORS table above (first row = 0). Change these if you re-order the rows.
-const uint8_t HR_IN_SENSOR  = 0;         // FRESH AIR ZONE: fresh air before the recovery unit
+// ---- 3b. Heat recovery (fresh air through the Cu plate core) ----
+// true  = theoretical: design values below (does not need the LM35DZ sensors)
+// false = measured: FRESH AIR ZONE and AFTER RECOVERY UNIT temperatures
+const bool  HR_USE_DESIGN_VALUES = true;
+const bool  HR_SEASON_SUMMER     = true;    // true = summer (pre-cooling), false = winter (pre-heating)
+// Design values from the project's engineering calculation (Cu crossflow plate core):
+const float HR_EFFECTIVENESS          = 0.60;   // Cu core effectiveness (epsilon)
+const float HR_DESIGN_EXHAUST_C       = 22.0;   // room / exhaust air going into the core
+const float HR_DESIGN_OUTDOOR_SUMMER_C = 35.0;  // summer design fresh air
+const float HR_DESIGN_OUTDOOR_WINTER_C = -2.0;  // winter design fresh air
+// What the recovered heat replaces, for the CO2 saved:
+const float HR_PLANT_COP_WINTER = 1.0;   // electric pre-heater (COP 1)
+const float HR_PLANT_COP_SUMMER = 3.0;   // cooling coil of a typical air-cooled unit (EER about 3)
+// Measured mode only: rows of the SENSORS table above (first row = 0)
+const uint8_t HR_IN_SENSOR  = 0;         // FRESH AIR ZONE: fresh air before the core
 const uint8_t HR_OUT_SENSOR = 1;         // AFTER RECOVERY UNIT: fresh air after it
+const float HR_MIN_DELTA_C  = 0.5;       // smaller measured differences count as no recovery
+// Air properties
 const float AIR_DENSITY_KG_M3 = 1.2;     // air density (kg/m3)
 const float AIR_CP_J_KGK      = 1005.0;  // specific heat of air (J/kg.K)
-const float HR_MIN_DELTA_C    = 0.5;     // smaller temperature rises count as no recovery (LM35 step ~0.5 degC)
-const float HR_PLANT_COP      = 1.0;     // what the recovered heat replaces: 1.0 = electric heater, ~3 = heat pump / chiller
 
 // ---- 4. Fan / blower groups (L298N PWM pins) ----
 // On an Uno or Nano only pins 3, 5, 6, 9, 10 and 11 give PWM; pins 7 and 8 need a Mega.
@@ -294,20 +309,28 @@ void updateHVACMetrics(unsigned long now) {
   co2FootprintGrams += (usedWh / 1000.0) * GRID_CO2_G_PER_KWH;
   co2SavedGrams = (energySavedWh / 1000.0) * GRID_CO2_G_PER_KWH;
 
-  // 4. Heat Recovery: Q = rho x V x cp x dT, with V the fresh airflow through the unit
-  hrValid = sensorOk[HR_IN_SENSOR] && sensorOk[HR_OUT_SENSOR];
+  // 4. Heat Recovery: Q = rho x V x cp x |dT|, with V the fresh airflow through the core
+  float capacityWperK = AIR_DENSITY_KG_M3 * (currentAirflow / 60.0) * AIR_CP_J_KGK;  // m3/min -> W/K
   hrDeltaC = 0.0;
   hrWatts = 0.0;
-  if (hrValid) {
-    hrDeltaC = sensorTempC[HR_OUT_SENSOR] - sensorTempC[HR_IN_SENSOR];
-    if (fabs(hrDeltaC) >= HR_MIN_DELTA_C) {
-      float massFlowKgS = AIR_DENSITY_KG_M3 * currentAirflow / 60.0;  // m3/min -> kg/s
-      hrWatts = massFlowKgS * AIR_CP_J_KGK * fabs(hrDeltaC);         // pre-heating or pre-cooling
+  if (HR_USE_DESIGN_VALUES) {
+    // epsilon-NTU with balanced flows: T after core = T outdoor + epsilon x (T exhaust - T outdoor)
+    float tOutdoor = HR_SEASON_SUMMER ? HR_DESIGN_OUTDOOR_SUMMER_C : HR_DESIGN_OUTDOOR_WINTER_C;
+    hrValid = true;
+    hrDeltaC = HR_EFFECTIVENESS * (HR_DESIGN_EXHAUST_C - tOutdoor);  // + pre-heating, - pre-cooling
+    hrWatts = capacityWperK * fabs(hrDeltaC);
+  } else {
+    hrValid = sensorOk[HR_IN_SENSOR] && sensorOk[HR_OUT_SENSOR];
+    if (hrValid) {
+      hrDeltaC = sensorTempC[HR_OUT_SENSOR] - sensorTempC[HR_IN_SENSOR];
+      if (fabs(hrDeltaC) >= HR_MIN_DELTA_C) hrWatts = capacityWperK * fabs(hrDeltaC);
     }
   }
-  hrRecoveredWh += hrWatts * elapsedHours;
-  // CO2 avoided: the heater / cooler would have used (recovered heat / COP) of grid electricity
-  hrCo2SavedGrams = (hrRecoveredWh / HR_PLANT_COP / 1000.0) * GRID_CO2_G_PER_KWH;
+  float hrWh = hrWatts * elapsedHours;
+  hrRecoveredWh += hrWh;
+  // CO2 avoided: the heater / cooling coil would have used (recovered heat / COP) of grid electricity
+  float plantCop = (hrDeltaC > 0) ? HR_PLANT_COP_WINTER : HR_PLANT_COP_SUMMER;
+  hrCo2SavedGrams += (hrWh / plantCop / 1000.0) * GRID_CO2_G_PER_KWH;
 }
 
 // --- Grade B Ventilation Check ---
@@ -495,7 +518,7 @@ void printTelemetry() {
   Serial.print(co2FootprintGrams, 2);
   Serial.print(F("g save:"));
   Serial.print(co2SavedGrams, 2);
-  Serial.print(F("g | HR:"));
+  Serial.print(HR_USE_DESIGN_VALUES ? F("g | HR (design):") : F("g | HR (measured):"));
   if (!hrValid) {
     Serial.print(F("sensor error"));
   } else {
@@ -553,11 +576,24 @@ void printUserInputs() {
   Serial.print(GRID_CO2_G_PER_KWH, 0);
   Serial.println(F(" g/kWh"));
   Serial.print(F("Heat recovery: "));
-  Serial.print(SENSORS[HR_IN_SENSOR].name);
-  Serial.print(F(" -> "));
-  Serial.print(SENSORS[HR_OUT_SENSOR].name);
-  Serial.print(F(" | plant COP "));
-  Serial.println(HR_PLANT_COP, 1);
+  if (HR_USE_DESIGN_VALUES) {
+    Serial.print(F("design values, "));
+    Serial.print(HR_SEASON_SUMMER ? F("summer ") : F("winter "));
+    Serial.print(HR_SEASON_SUMMER ? HR_DESIGN_OUTDOOR_SUMMER_C : HR_DESIGN_OUTDOOR_WINTER_C, 1);
+    Serial.print(F(" C outdoor, "));
+    Serial.print(HR_DESIGN_EXHAUST_C, 1);
+    Serial.print(F(" C exhaust, effectiveness "));
+    Serial.print(HR_EFFECTIVENESS, 2);
+  } else {
+    Serial.print(F("measured, "));
+    Serial.print(SENSORS[HR_IN_SENSOR].name);
+    Serial.print(F(" -> "));
+    Serial.print(SENSORS[HR_OUT_SENSOR].name);
+  }
+  Serial.print(F(" | plant COP winter "));
+  Serial.print(HR_PLANT_COP_WINTER, 1);
+  Serial.print(F(" / summer "));
+  Serial.println(HR_PLANT_COP_SUMMER, 1);
   Serial.println(F("Commands: 0-9 = fans 0-90 %, f = 100 %, i = show these inputs"));
 }
 
