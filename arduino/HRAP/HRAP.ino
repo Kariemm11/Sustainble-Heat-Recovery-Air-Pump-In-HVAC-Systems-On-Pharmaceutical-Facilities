@@ -51,12 +51,19 @@ const SensorConfig SENSORS[] = {
   { "THE VIAL FILLING ROOM",  A0,  DHT11_SENSOR,   0.0 },  // zone 1
 };
 
-// ---- 2. LM35DZ settings ----
-const float   LM35_ADC_REF_VOLTS = 5.00;   // measure the board's 5V pin with a multimeter and type it here
-const uint8_t LM35_SAMPLES       = 32;     // readings averaged per update (smooths ADC noise)
-const float   LM35_MIN_VALID_C   = 2.0;    // the basic LM35 circuit is specified from +2 degC
-const float   LM35_MAX_VALID_C   = 100.0;  // LM35DZ range is 0 to 100 degC; outside = a bad read
-const unsigned int LM35_SAMPLE_GAP_US = 500; // spreads the 32 readings over ~20 ms to average out fan PWM noise
+// ---- 2. LM35DZ settings (from the TI LM35 datasheet, D grade) ----
+// Datasheet: 0 mV at 0 degC, +10.0 mV per degC, rated 0 to +100 degC (D grade),
+// basic single-supply circuit (+Vs, Vout, GND only) specified from +2 degC,
+// supply 4 to 30 V (use the Arduino 5V pin), accuracy +-0.6 degC typical / +-1.5 degC max
+// at 25 degC. It drives only ~50 pF of cable directly: for long leads fit the
+// 75 ohm + 1 uF R-C damper (Vout to GND). Example: 25 degC = 250 mV.
+const float   LM35_MV_PER_C      = 10.0;   // datasheet scale factor (mV per degC)
+const float   LM35_ZERO_MV       = 0.0;    // datasheet output at 0 degC (mV)
+const float   LM35_MIN_VALID_C   = 2.0;    // datasheet: basic circuit from +2 degC  (below 20 mV = bad read)
+const float   LM35_MAX_VALID_C   = 100.0;  // datasheet: D grade up to +100 degC     (above 1000 mV = bad read)
+const float   LM35_ADC_REF_VOLTS = 5.00;   // Arduino ADC reference = the 5V pin; measure it with a multimeter
+const uint8_t LM35_SAMPLES       = 32;     // readings per update; the 8 lowest and 8 highest are dropped
+const unsigned int LM35_SAMPLE_GAP_US = 500; // spreads the readings over ~20 ms to average out fan PWM noise
 
 // ---- 2b. Bad-read filter (all sensors) ----
 // One bad read keeps the last good value on the HMI; this many bad reads in a row
@@ -193,16 +200,33 @@ bool readDHTSensor(uint8_t pin, bool isTrueDHT22, float &tempC, float &humidity)
   return true;
 }
 
-// --- LM35DZ Reader: 10 mV per degC, averaged over LM35_SAMPLES readings ---
+// --- LM35DZ Reader: datasheet scale, trimmed mean of LM35_SAMPLES readings ---
+// Sorting the readings and dropping the lowest and highest quarter removes
+// spikes from fan switching before averaging.
 bool readLM35(uint8_t pin, float &tempC, float &milliVolts) {
+  uint16_t samples[LM35_SAMPLES];
   analogRead(pin);  // discard the first reading after the ADC switches channel
-  uint32_t sum = 0;
   for (uint8_t n = 0; n < LM35_SAMPLES; n++) {
-    sum += analogRead(pin);
+    samples[n] = analogRead(pin);
     delayMicroseconds(LM35_SAMPLE_GAP_US);
   }
-  milliVolts = (sum / (float)LM35_SAMPLES) * LM35_ADC_REF_VOLTS * 1000.0 / 1024.0;
-  tempC = milliVolts / 10.0;
+  for (uint8_t a = 1; a < LM35_SAMPLES; a++) {  // insertion sort, smallest first
+    uint16_t v = samples[a];
+    int8_t b = a - 1;
+    while (b >= 0 && samples[b] > v) {
+      samples[b + 1] = samples[b];
+      b--;
+    }
+    samples[b + 1] = v;
+  }
+  const uint8_t trim = LM35_SAMPLES / 4;
+  uint32_t sum = 0;
+  for (uint8_t n = trim; n < LM35_SAMPLES - trim; n++) {
+    sum += samples[n];
+  }
+  float counts = sum / (float)(LM35_SAMPLES - 2 * trim);
+  milliVolts = counts * LM35_ADC_REF_VOLTS * 1000.0 / 1024.0;
+  tempC = (milliVolts - LM35_ZERO_MV) / LM35_MV_PER_C;
   return tempC >= LM35_MIN_VALID_C && tempC <= LM35_MAX_VALID_C;
 }
 
