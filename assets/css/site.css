@@ -544,7 +544,7 @@ html,body{overflow-x:clip}
 .proto figure{margin:0}
 .proto-video video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:var(--r);background:#000;border:1px solid var(--line);box-shadow:var(--shadow)}
 .proto figcaption{margin-top:10px;font-size:13.5px;color:var(--ink-dim);line-height:1.5}
-.proto-photos{display:grid;grid-template-columns:16fr 12fr;gap:16px;align-items:start}   /* 16:9 and 4:3 photos at equal height */
+.proto-photos{display:grid;grid-template-columns:1778fr 1643fr;gap:16px;align-items:start}   /* 16:9 and 1600×974 photos at equal height */
 .proto-photos a{display:block;border-radius:var(--r);overflow:hidden;border:1px solid var(--line)}
 .proto-photos img{display:block;width:100%;height:auto;transition:transform .6s var(--ease)}
 .proto-photos a:hover img{transform:scale(1.03)}
