@@ -108,7 +108,7 @@ body.ready .nav{transform:translate(-50%,0)}
 .burger span{display:block;width:16px;height:1.6px;background:var(--ink);transition:transform .35s var(--ease)}
 .burger[aria-expanded="true"] span:first-child{transform:translateY(3.3px) rotate(45deg)}
 .burger[aria-expanded="true"] span:last-child{transform:translateY(-3.3px) rotate(-45deg)}
-@media (max-width:1180px){
+@media (max-width:1240px){
   .burger{display:grid}
   .nav-actions .btn{display:none}
   .links{position:absolute;top:calc(100% + 8px);left:0;right:0;flex-direction:column;padding:10px;border-radius:20px;
@@ -537,3 +537,15 @@ html,body{overflow-x:clip}
 .new-list li{display:grid;grid-template-columns:26px 1fr;gap:10px;align-items:start;font-size:14.5px;color:var(--ink-dim)}
 .new-list b{display:grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--line);color:var(--green);font-size:13px}
 .new-card .chips{margin-top:16px}
+
+/* ------------------------------------------------------------- prototype */
+.proto-sec{padding-bottom:0}
+.proto{display:grid;gap:16px}
+.proto figure{margin:0}
+.proto-video video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:var(--r);background:#000;border:1px solid var(--line);box-shadow:var(--shadow)}
+.proto figcaption{margin-top:10px;font-size:13.5px;color:var(--ink-dim);line-height:1.5}
+.proto-photos{display:grid;grid-template-columns:16fr 12fr;gap:16px;align-items:start}   /* 16:9 and 4:3 photos at equal height */
+.proto-photos a{display:block;border-radius:var(--r);overflow:hidden;border:1px solid var(--line)}
+.proto-photos img{display:block;width:100%;height:auto;transition:transform .6s var(--ease)}
+.proto-photos a:hover img{transform:scale(1.03)}
+@media (max-width:700px){.proto-photos{grid-template-columns:1fr}}
